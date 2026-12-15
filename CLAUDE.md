@@ -50,7 +50,11 @@ command; docs/adr holds the decisions.
   `version` in package.json bumped to match (it flows into both manifests and
   the CLI). After bumping, run `pnpm release-manifest` so `updates.json`
   (what Firefox/Zen check for self-updates) names the new version, and commit
-  it with the release. Then `node scripts/amo-submit.mjs` sends it to
-  addons.mozilla.org (key pair in ~/.config/sutradhar/amo.toml, never in git).
+  it with the release. The GitHub release must carry `dist/sutradhar-firefox.xpi`,
+  `dist/sutradhar-amo.xpi`, `sutradhar-chrome.zip` (dist/chrome zipped) and
+  `sutradhar-source.zip` (`git archive`): `updates.json` points Zen/Firefox at
+  the release's `.xpi`, so a release without it never reaches them. Then
+  `node scripts/amo-submit.mjs` sends it to addons.mozilla.org (key pair in
+  ~/.config/sutradhar/amo.toml, never in git; optional: Zen runs unsigned).
 - Keys: the extension's "Stop every agent" command has no default key (the
   global one is Super+Shift+Delete in Vayu's sway config, annotated there).
