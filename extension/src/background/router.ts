@@ -93,15 +93,28 @@ export const browserRouter = t.router({
         return tabInfo(await ext.tabs.get(tab.id));
       }),
     close: p.input(Tab).mutation(async ({ input }) => {
-      // sutradhar's last tab is parked on the idle page instead, so the sutra group stays.
-      const tab = await ext.tabs.get(input.tab);
-      const others = (await ext.tabs.query({ windowId: tab.windowId })).filter((t: any) => t.id !== tab.id && S.agentTabs.has(t.id));
-      if (!others.length && (tab.groupId ?? -1) >= 0) {
-        await ext.tabs.update(tab.id, { url: ext.runtime.getURL('idle.html') });
-        S.agentTabs.delete(input.tab);
-        return 'parked';
-      }
+      // A borrowed tab is the user's: it is handed back, never closed.
+      if (S.lentTabs.has(input.tab)) { S.lentTabs.delete(input.tab); S.agentTabs.delete(input.tab); return 'returned'; }
       await ext.tabs.remove(input.tab); S.agentTabs.delete(input.tab); return 'closed';
+    }),
+    /**
+     * Closes every tab whose session isn't in `live` (an agent that finished, crashed or lost its
+     * connection), and any idle page left from older versions; a tab the user lent is handed back.
+     */
+    sweep: p.input(z.object({ live: z.array(z.string()) })).mutation(async ({ input }) => {
+      const live = new Set(input.live);
+      const idle = ext.runtime.getURL('idle.html');
+      const close: number[] = [];
+      let returned = 0;
+      for (const [tab, owner] of [...S.agentTabs]) {
+        if (live.has(owner)) continue;
+        S.agentTabs.delete(tab);
+        if (S.lentTabs.delete(tab)) returned++;
+        else close.push(tab);
+      }
+      for (const t of await ext.tabs.query({})) if ((t.url ?? '').startsWith(idle) && !close.includes(t.id)) close.push(t.id);
+      if (close.length) await ext.tabs.remove(close).catch(async () => { for (const id of close) await ext.tabs.remove(id).catch(() => {}); });
+      return { closed: close.length, returned };
     }),
     focus: p.input(Tab).mutation(async ({ input }) => {
       const tab = await ext.tabs.update(input.tab, { active: true });
@@ -120,7 +133,11 @@ export const browserRouter = t.router({
     duplicate: p.input(Tab).mutation(async ({ input }) => tabInfo(await ext.tabs.duplicate(input.tab))),
     group: p.input(z.object({ tabs: z.array(z.number()), title: z.string(), color: z.string().optional() }))
       .mutation(async ({ input }) => group(input.tabs, input.title, input.color)),
-    claim: p.input(z.object({ tab: z.number(), session: z.string() })).mutation(({ input }) => { S.agentTabs.set(input.tab, input.session); return true; }),
+    claim: p.input(z.object({ tab: z.number(), session: z.string(), lent: z.boolean().optional() })).mutation(({ input }) => {
+      S.agentTabs.set(input.tab, input.session);
+      if (input.lent) S.lentTabs.add(input.tab);
+      return true;
+    }),
     navigate: p.input(z.object({ tab: z.number(), url: z.string().optional(), action: z.enum(['back', 'forward', 'reload']).optional(), timeout: z.number().optional() }))
       .mutation(async ({ input }) => {
         if (input.action === 'back') await ext.tabs.goBack(input.tab);

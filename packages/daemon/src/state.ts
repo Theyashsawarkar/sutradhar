@@ -32,6 +32,8 @@ export interface Session {
   /** Set for CLI sessions: they survive between calls (see daemon.ts). */
   key?: string;
   detachedAt?: number;
+  /** When it last called a tool: an hour without one and its tabs are closed (it keeps its session). */
+  lastUsed?: number;
 }
 
 export type Outcome = 'handoff-done' | 'handoff-declined' | 'approved' | 'denied' | 'timeout' | 'stopped';
@@ -86,4 +88,30 @@ export function readLog(limit = 50, session?: string): any[] {
     }
     return out.reverse();
   } catch { return []; }
+}
+
+/** How long a session may sit without a call before its tabs are closed (SUTRADHAR_TAB_IDLE_MS for tests). */
+export const TAB_IDLE_MS = Number(process.env.SUTRADHAR_TAB_IDLE_MS) || 60 * 60000;
+
+/**
+ * Closes, in every connected browser, the tabs of sessions that have ended (finished, crashed or
+ * cut off) and of sessions idle past TAB_IDLE_MS with no call running, and hands back tabs the
+ * user lent them. Runs when a session ends, when a browser connects, and every minute.
+ */
+export function sweepTabs(onlyIfIdle = false) {
+  const now = Date.now();
+  const live: string[] = [];
+  let idled = false;
+  for (const s of D.sessions.values()) {
+    const idle = s.tabs.size > 0 && s.calls.size === 0 && now - (s.lastUsed ?? s.started) > TAB_IDLE_MS;
+    if (idle) { idled = true; s.tabs.clear(); s.tab = undefined; log({ session: s.id, event: 'tabs-idle-closed' }); }
+    else live.push(s.id);
+  }
+  if (onlyIfIdle && !idled) return;   // the minute tick: nothing new, so the browser isn't woken
+  for (const b of D.browsers.values()) {
+    // An older extension has no sweep, and a browser may go away mid-call: never let that reach the daemon.
+    b.client.tabs.sweep.mutate({ live }).then((r: { closed?: number; returned?: number } | null) => {
+      if (r?.closed || r?.returned) log({ browser: b.id, event: 'tabs-swept', closed: r.closed, returned: r.returned });
+    }).catch(() => {});
+  }
 }

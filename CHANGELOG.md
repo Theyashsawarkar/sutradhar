@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.13 (2026-12-15)
 
+- **No tabs left behind.** A session that ended (finished, crashed, timed out or lost its connection) used to leave its tabs open in the sutra group, half-done composers and all; now every tab it opened closes with it, popups included, and a tab the user lent it (`tab_attach`) is handed back, never closed. A session idle for an hour with no call running loses its tabs (`SUTRADHAR_TAB_IDLE_MS`); its next call opens a fresh one. Leftovers from before (a daemon restart, a browser that was away) are swept when the browser connects. The minute check only reaches the browser when there is something to close.
+- `tab_close` closes the tab: the last one is no longer parked on an idle page (an idle page left from an older version is swept).
 - Website: pranali joins the family list in the footer; the site builder passes ruff.
 - **The real-input e2e test can't leave processes behind**: `tests/e2e/nested-sway.sh` runs its private bus and headless sway in a systemd user scope of its own (`sutradhar-e2e-<pid>`), stopped when it ends, so whatever they started (a document portal, a stray child) goes with it; these once sat for days. The private `XDG_RUNTIME_DIR` is still set before the bus starts, and a FUSE mount left in it is unmounted (lazily) before it's removed. Without a user systemd it runs as before.
 

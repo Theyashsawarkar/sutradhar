@@ -9,7 +9,7 @@ import { Hello } from '../../protocol/src/schemas.ts';
 import { loadConfig, needsApproval, riskConfig, saveConfig } from './config.ts';
 import { openGate, settle } from './gates.ts';
 import * as os from './osinput.ts';
-import { D, log, readLog } from './state.ts';
+import { D, log, readLog, sweepTabs } from './state.ts';
 import { browserProc, t } from './trpc.ts';
 import { handback, pause, resume, stopAll, takeover } from './control.ts';
 import { recorder, startRecording, stopRecording, workingTab } from './record.ts';
@@ -41,6 +41,8 @@ export const hubRouter = t.router({
     log({ browser: id, event: 'connected', name: input.name, version: input.version });
     const cfg = loadConfig();
     if (takeover.paused) void client.ui.paused.mutate({ paused: true }).catch(() => {});
+    // Tabs left by agents that ended while this browser was away (or before a daemon restart) go now.
+    setTimeout(sweepTabs, 0);
     return { browserId: id, risk: riskConfig(), osInput: cfg.os_input.enabled, autoRetry: cfg.os_input.auto_retry };
   }),
 

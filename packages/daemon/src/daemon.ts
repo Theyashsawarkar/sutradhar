@@ -15,7 +15,7 @@ import { createMcpServer, draining, SocketTransport } from './mcp.ts';
 import { clients, hubRouter } from './hub-router.ts';
 import { paths } from './paths.ts';
 import { acquireLock, activatedFds, checkSocketPath, leftover, privateDir } from './runtime.ts';
-import { D, log, type Conn } from './state.ts';
+import { D, log, sweepTabs, TAB_IDLE_MS, type Conn } from './state.ts';
 import { t } from './trpc.ts';
 import { settleAll } from './gates.ts';
 import { handback, pause, resume, stopAll, takeover } from './control.ts';
@@ -92,6 +92,7 @@ function attach(send: (f: Frame) => void) {
         for (const ac of s.calls) ac.abort();
         D.sessions.delete(conn.sessionId);
         log({ session: conn.sessionId, event: 'session-end' });
+        sweepTabs();
       }
     }
   };
@@ -216,13 +217,16 @@ export async function runDaemon() {
     process.exit(fds.main !== undefined || fds.mcp !== undefined ? 1 : 0);
   }
   setInterval(() => {
+    let ended = false;
     for (const s of [...D.sessions.values()]) {
       if (s.detachedAt && Date.now() - s.detachedAt > 30 * 60000) {
         D.sessions.delete(s.id);
         log({ session: s.id, event: 'session-end' });
+        ended = true;
       }
     }
-  }, 60000).unref();
+    sweepTabs(!ended);
+  }, Math.min(60000, TAB_IDLE_MS)).unref();
   const server = createServer((sock) => { mainSockets.add(sock); sock.on('close', () => mainSockets.delete(sock)); serve(sock); });
   // Half-open: answers written after pranali's half-close (its stdin ended) still arrive.
   const mcpServer = createServer({ allowHalfOpen: true }, serveMcp);

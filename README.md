@@ -246,8 +246,12 @@ so a page can't press **Done** or **Allow** for you.
   (at most about 4 seconds for any text). It sits in the browser's top layer,
   above modal dialogs. In a tab you aren't looking at, sutradhar works at full
   speed with no pointer.
-- **The sutra group stays**: sutradhar's last tab is never closed, it's parked
-  on a small "sutradhar is idle" page and reused for the next task.
+- **No tabs left behind**: when an agent's session ends (it finished,
+  crashed or lost its connection), every tab it opened closes, popups too;
+  a tab you lent it with `tab_attach` is handed back, never closed. An agent
+  that sits an hour without a call loses its tabs too (its next call opens a
+  fresh one). Tabs left from before (a daemon restart, a browser that was
+  closed) go when the browser connects.
 - **Take over any time**: **Pause** on the pill (or in the panel, or
   `sutradhar pause`) and the border turns yellow: "Paused · you have
   control". sutradhar stops between steps (agents' calls wait, they don't

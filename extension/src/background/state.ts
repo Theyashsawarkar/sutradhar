@@ -17,6 +17,8 @@ export interface BgState {
   osInput: boolean;
   autoRetry: boolean;
   agentTabs: Map<number, string>;
+  /** The user's own tabs lent to an agent (tab_attach): handed back when it ends, never closed. */
+  lentTabs: Set<number>;
   overlays: Map<number, OverlayState>;
   net: Map<number, { list: NetEntry[]; inflight: Set<string> }>;
   stopGen: number;
@@ -36,6 +38,7 @@ export const S: BgState = {
   autoRetry: true,
   /** Tabs an agent is using → session name. */
   agentTabs: new Map<number, string>(),
+  lentTabs: new Set<number>(),
   overlays: new Map<number, OverlayState>(),
   /** Per-tab network log and in-flight count. */
   net: new Map<number, { list: NetEntry[]; inflight: Set<string> }>(),

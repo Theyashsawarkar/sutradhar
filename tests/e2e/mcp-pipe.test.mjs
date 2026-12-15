@@ -85,13 +85,14 @@ async function fakeBrowser(sb, delay = 0) {
   await new Promise((ok, fail) => { s.once('connect', ok); s.once('error', fail); });
   s.setEncoding('utf8');
   let buf = '';
-  const st = { delay };
+  const st = { delay, reqs: [] };
   s.on('data', (d) => {
     buf += d;
     let i;
     while ((i = buf.indexOf('\n')) >= 0) {
       const f = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
-      if (f.t === 'req') setTimeout(() => { if (!s.destroyed) s.write(JSON.stringify({ t: 'res', id: f.id, data: f.path === 'tabs.list' ? [{ id: 1, title: 'Fixture', url: 'http://example.test/', active: true }] : null }) + '\n'); }, st.delay);
+      if (f.t === 'req') st.reqs.push(f);
+      if (f.t === 'req') setTimeout(() => { if (!s.destroyed) s.write(JSON.stringify({ t: 'res', id: f.id, data: f.path === 'tabs.list' ? [{ id: 1, title: 'Fixture', url: 'http://example.test/', active: true }] : f.path === 'tabs.open' ? { id: 7, title: 'Fixture', url: 'http://example.test/', active: false, groupId: -1 } : null }) + '\n'); }, st.delay);
     }
   });
   s.write(JSON.stringify({ t: 'req', id: 'x1', path: 'hub.hello', type: 'mutation', input: { kind: 'chromium', name: 'Fake', version: '1', extension: '0', engine: 'chromium', profile: 'p' } }) + '\n');
@@ -398,4 +399,27 @@ test('no daemon at startup: pranali runs the node server in process (--fallback)
   assert.equal(r.result.isError, true);
   assert.match(r.result.content[0].text, /no sutradhar daemon at .*systemctl --user start sutradhar\.socket/);
   assert.deepEqual(daemons(sb), []);
+});
+
+test('tabs: an idle session\'s tabs and an ended session\'s tabs are swept', { timeout: 30000 }, async (t) => {
+  const sb = box({ SUTRADHAR_TAB_IDLE_MS: '1500' });
+  const d = startDaemon(sb);
+  await until(() => existsSync(join(sb.dir, 'mcp.sock')), 5000, 'mcp.sock');
+  const fb = await fakeBrowser(sb);
+  const c = sutradharMcp(sb, 'idler');
+  t.after(() => { fb.sock.destroy(); c.proc.kill(); d.kill(); killAll(sb); sb.cleanup(); });
+  await c.init();
+  const r = await c.call('tab_open', { url: 'http://example.test/' });
+  assert.equal(r.result.isError, undefined, JSON.stringify(r));
+  const from = fb.st.reqs.length;   // the sweep sent when the browser connected doesn't count
+  const sweeps = () => fb.st.reqs.slice(from).filter((f) => f.path === 'tabs.sweep');
+  // Idle past the limit with a tab open: a sweep that leaves this session out of the live ones.
+  await until(() => sweeps().some((f) => !f.input.live.some((id) => id.startsWith('idler#'))), 8000, 'idle sweep');
+  // Nothing new afterwards: the tick doesn't wake the browser again.
+  const n = sweeps().length;
+  await new Promise((r) => setTimeout(r, 3500));
+  assert.equal(sweeps().length, n, 'no sweep while nothing changed');
+  // The session ends: a sweep at once.
+  c.proc.kill();
+  await until(() => sweeps().length > n, 5000, 'sweep at session end');
 });

@@ -133,7 +133,7 @@ ext.webNavigation.onCreatedNavigationTarget?.addListener(async (d: { sourceTabId
   }
 });
 ext.tabs.onRemoved.addListener((tabId: number) => {
-  S.agentTabs.delete(tabId); S.overlays.delete(tabId); S.net.delete(tabId); rules.delete(tabId);
+  S.agentTabs.delete(tabId); S.lentTabs.delete(tabId); S.overlays.delete(tabId); S.net.delete(tabId); rules.delete(tabId);
   event('tab-removed', tabId, {});
 });
 ext.downloads?.onChanged?.addListener((d: any) => {

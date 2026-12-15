@@ -280,18 +280,24 @@ export async function scenario(t, { launch, engine }) {
     assert.match(readFileSync(sb.notifyLog, 'utf8'), /Log in to the test site/);
   });
 
-  await only(t, 'the last sutra tab is parked, not closed, and reused', async () => {
+  await only(t, 'tabs close for real, and a finished session leaves none behind', async () => {
     const cur = +/current tab: (\d+)/.exec(await c.tabs.query({}))[1];
     for (const line of (await c.tabs.query({})).split('\n')) {
       const m = /^(\d+)\*?\s+\[yours/.exec(line);
       if (m && +m[1] !== cur) await c.tab_close.mutate({ tab: +m[1] });
     }
-    assert.match(await c.tab_close.mutate({ tab: cur }), /parked/);
-    await until(async () => /sutradhar · idle/.test(await c.tabs.query({})), 5000, 'idle page');
-    await c.tab_open.mutate({ url: site.url + '/page2.html' });
-    const tabs = await c.tabs.query({});
-    assert.match(tabs, /\[yours · sutra\] Second page/);
-    assert.doesNotMatch(tabs, /sutradhar · idle/, 'the parked tab was reused');
+    assert.match(await c.tab_close.mutate({ tab: cur }), /closed tab/);
+    assert.doesNotMatch(await c.tabs.query({}), /\[yours|sutradhar · idle/, 'no tab of ours left, no idle page');
+    await c.tab_open.mutate({ url: site.url + '/' });
+    // Another agent opens two tabs (one by navigate, one by tab_open) and goes away without closing them.
+    const other = await agent(sb);
+    await other.client.navigate.mutate({ url: site.url + '/page2.html' });
+    await other.client.tab_open.mutate({ url: site.url + '/page2.html' });
+    const theirs = (await c.tabs.query({})).split('\n').filter((l) => /Second page/.test(l) && !/\[yours/.test(l));
+    assert.equal(theirs.length, 2, await c.tabs.query({}));
+    other.socket.destroy();
+    await until(async () => !/Second page/.test(await c.tabs.query({})), 10000, "the ended session's tabs to close");
+    assert.match(await c.tabs.query({}), /\[yours( · sutra)?\] Fixture home/, 'a live session keeps its tab');
   });
 
   await only(t, 'stop ends everything until resumed', async () => {

@@ -35,6 +35,7 @@ export function sessionFor(ctx: Ctx, name?: string): Session {
     ctx.conn.sessionId = id;
     log({ session: id, event: 'session-start' });
   }
+  s.lastUsed = Date.now();
   if (s.stopped) throw new TRPCError({ code: 'FORBIDDEN', message: 'The user pressed Stop. Ask them before you carry on; they can resume from the extension panel or with `sutradhar resume`.' });
   return s;
 }
@@ -158,11 +159,11 @@ export const agentRouter = t.router({
       });
     }),
 
-  tab_close: agentProc.meta({ description: 'Close one of your tabs.' }).input(z.object({ tab: z.number() })).mutation(async ({ ctx, input }) => {
+  tab_close: agentProc.meta({ description: 'Close one of your tabs (a tab the user lent you is handed back instead). Close each tab once you are done with it; when your session ends, every tab you opened is closed for you.' }).input(z.object({ tab: z.number() })).mutation(async ({ ctx, input }) => {
     const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
     const how = await call(s, 'tab_close', { tab }, () => b.client.tabs.close.mutate({ tab }));
     s.tabs.delete(tab); if (s.tab === tab) s.tab = [...s.tabs].at(-1);
-    return how === 'parked' ? `tab ${tab} parked on sutradhar's idle page (the last tab of the sutra group stays)` : `closed tab ${tab}`;
+    return how === 'returned' ? `tab ${tab} handed back to the user (it's theirs: not closed)` : `closed tab ${tab}`;
   }),
 
   tab_focus: agentProc.meta({ description: 'Bring one of your tabs to the front. Only when the user asks to watch or take over: sutradhar works in background tabs while the user uses theirs.' }).input(z.object({ tab: z.number() })).mutation(async ({ ctx, input }) => {
@@ -186,7 +187,7 @@ export const agentRouter = t.router({
       const info = await b.client.tabs.get.query({ tab: input.tab });
       await approve(s, b, input.tab, `Let ${s.name} use this tab`, info.title, input.why);
       s.tabs.add(input.tab); s.tab = input.tab;
-      await b.client.tabs.claim.mutate({ tab: input.tab, session: s.id });
+      await b.client.tabs.claim.mutate({ tab: input.tab, session: s.id, lent: true });
       return `tab ${input.tab} is yours to use: ${info.title}`;
     }),
 
