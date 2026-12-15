@@ -30,6 +30,24 @@ export interface BgState {
   paused: boolean;
 }
 
+/** Saved after every change, so an extension update or restart knows which tabs were whose (see background.ts adoptTabs). */
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+export const SAVED_TABS = 'sutradhar-tabs';
+function saveTabs() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    void Promise.resolve(ext.storage?.local?.set({ [SAVED_TABS]: { owners: [...S.agentTabs], lent: [...S.lentTabs] } })).catch(() => {});
+  }, 200);
+}
+class SavedMap<K, V> extends Map<K, V> {
+  override set(k: K, v: V) { super.set(k, v); saveTabs(); return this; }
+  override delete(k: K) { const had = super.delete(k); if (had) saveTabs(); return had; }
+}
+class SavedSet<V> extends Set<V> {
+  override add(v: V) { super.add(v); saveTabs(); return this; }
+  override delete(v: V) { const had = super.delete(v); if (had) saveTabs(); return had; }
+}
+
 export const S: BgState = {
   hub: null as TRPCClient<HubRouter> | null,
   hello: null as Hello | null,
@@ -37,8 +55,8 @@ export const S: BgState = {
   osInput: false,
   autoRetry: true,
   /** Tabs an agent is using → session name. */
-  agentTabs: new Map<number, string>(),
-  lentTabs: new Set<number>(),
+  agentTabs: new SavedMap<number, string>(),
+  lentTabs: new SavedSet<number>(),
   overlays: new Map<number, OverlayState>(),
   /** Per-tab network log and in-flight count. */
   net: new Map<number, { list: NetEntry[]; inflight: Set<string> }>(),

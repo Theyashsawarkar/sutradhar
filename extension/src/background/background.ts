@@ -8,7 +8,7 @@ import type { HubRouter } from '../../../packages/daemon/src/hub-router.ts';
 import type { Hello } from '../../../packages/protocol/src/schemas.ts';
 import { browserRouter, group } from './router.ts';
 import { rules } from './netrules.ts';
-import { ext, isGecko, S } from './state.ts';
+import { ext, isGecko, S, SAVED_TABS } from './state.ts';
 
 const HOST = 'sutradhar';
 let port: any = null;
@@ -39,6 +39,33 @@ async function detect(): Promise<Hello> {
   return { kind, name, version, extension: String(manifest.version), engine: isGecko ? 'gecko' : 'chromium', profile };
 }
 
+/**
+ * After an extension update or a browser restart the in-memory owners are gone. Take them back
+ * from storage for tabs still in the sutra group (ids can be reused after a browser restart, but
+ * the user's own tabs are never in that group); a sutra tab with no saved owner is a leftover
+ * ('orphan'). The daemon's sweep on hello then closes whatever no live session owns.
+ */
+let adopted = false;
+async function adoptTabs() {
+  if (adopted || !ext.tabGroups) return;
+  adopted = true;
+  try {
+    const saved = (await ext.storage.local.get(SAVED_TABS))?.[SAVED_TABS] ?? {};
+    const owners = new Map<number, string>(saved.owners ?? []);
+    const lent = new Set<number>(saved.lent ?? []);
+    const titles = new Map<number, string>();
+    for (const t of await ext.tabs.query({})) {
+      if (S.agentTabs.has(t.id)) continue;
+      const g = t.groupId ?? -1;
+      if (g < 0) continue;
+      if (!titles.has(g)) titles.set(g, (await ext.tabGroups.get(g).catch(() => null))?.title ?? '');
+      if (titles.get(g) !== 'sutra') continue;
+      S.agentTabs.set(t.id, owners.get(t.id) ?? 'orphan');
+      if (lent.has(t.id)) S.lentTabs.add(t.id);
+    }
+  } catch (e) { console.warn('sutradhar: could not take back tab owners', e); }
+}
+
 export function connect() {
   if (port || connecting) return;
   connecting = true;
@@ -65,7 +92,7 @@ export function connect() {
     setTimeout(connect, (retry = Math.min(retry * 2, 30000)));
   });
   S.hub = peer.client;
-  detect().then(async (hello) => {
+  adoptTabs().then(detect).then(async (hello) => {
     S.hello = hello;
     const cfg = await peer.client.hello.mutate(hello);
     S.risk = cfg.risk; S.osInput = cfg.osInput; S.autoRetry = cfg.autoRetry;

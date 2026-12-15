@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.14 (2026-12-15)
+
+- **Leftover tabs go after an update or a browser restart too.** The extension kept which agent owned which tab only in memory, so an update (or a restart) forgot them and the sweep took leftover sutra tabs for the user's. Owners are now saved in the extension's storage and taken back when it starts, for tabs still in the sutra group; a sutra tab with no saved owner counts as a leftover. The sweep on connect then closes what no live session owns. The user's own tabs are never in that group, so they're never touched. No new permission.
+
 ## 0.1.13 (2026-12-15)
 
 - **No tabs left behind.** A session that ended (finished, crashed, timed out or lost its connection) used to leave its tabs open in the sutra group, half-done composers and all; now every tab it opened closes with it, popups included, and a tab the user lent it (`tab_attach`) is handed back, never closed. A session idle for an hour with no call running loses its tabs (`SUTRADHAR_TAB_IDLE_MS`); its next call opens a fresh one. Leftovers from before (a daemon restart, a browser that was away) are swept when the browser connects. The minute check only reaches the browser when there is something to close.
