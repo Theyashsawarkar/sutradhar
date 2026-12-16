@@ -13,6 +13,7 @@ shloka_source = "Bhagavad Gītā 7.7"
 # the home page (scripts/build-site.py): the pitch and three ideas
 lead = "Let AI agents use your real browser."
 more = "sutradhar lets any AI agent work in your own browser (Chrome, Firefox, Zen) the way you would, signed in as you, in tabs of its own. Payments, passwords and one-time codes are always handed back to you."
+still = "assets/tour/still.webp"   # on M82, demo data (until its tour is made)
 
 [[ideas]]
 title = "Your real browser"
