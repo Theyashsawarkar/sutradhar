@@ -9,3 +9,22 @@ logo = "assets/logo.svg"
 shloka = "मत्तः परतरं नान्यत्किञ्चिदस्ति धनञ्जय ।\nमयि सर्वमिदं प्रोतं सूत्रे मणिगणा इव ॥"
 shloka_meaning = "There is nothing higher than me, Dhanañjaya: all this is strung on me, like pearls on a thread."
 shloka_source = "Bhagavad Gītā 7.7"
+
+# the home page (scripts/build-site.py): the pitch and three ideas
+lead = "Let AI agents use your real browser."
+more = "sutradhar lets any AI agent work in your own browser (Chrome, Firefox, Zen) the way you would, signed in as you, in tabs of its own. Payments, passwords and one-time codes are always handed back to you."
+
+[[ideas]]
+title = "Your real browser"
+text = "Signed in as you, the way you'd use it."
+icon = "eye"
+
+[[ideas]]
+title = "Tabs of its own"
+text = "It works in its own tab group; yours stay yours."
+icon = "layers"
+
+[[ideas]]
+title = "Some steps are always yours"
+text = "Payments, passwords and codes come back to you."
+icon = "shield"
