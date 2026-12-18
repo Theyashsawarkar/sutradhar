@@ -29,3 +29,38 @@ icon = "layers"
 title = "Some steps are always yours"
 text = "Payments, passwords and codes come back to you."
 icon = "shield"
+
+# the tour on the home page (made by ~/dotfiles/tour: make.sh sutradhar /home/yash/.cache/vayu-tours/wt-pub/sutradhar); times in seconds
+[tour]
+len = 33
+label = "A 33 second tour of sutradhar: an agent, in your browser, it reads the page, it types and picks, payments stay yours"
+
+[[tour.chapters]]
+t = 0
+name = "sutradhar"
+keys = []
+
+[[tour.chapters]]
+t = 5.9
+name = "An agent, in your browser"
+keys = []
+
+[[tour.chapters]]
+t = 9.6
+name = "It reads the page"
+keys = []
+
+[[tour.chapters]]
+t = 11.7
+name = "It types and picks"
+keys = []
+
+[[tour.chapters]]
+t = 20.3
+name = "Payments stay yours"
+keys = []
+
+[[tour.chapters]]
+t = 28.9
+name = "Install"
+keys = []
