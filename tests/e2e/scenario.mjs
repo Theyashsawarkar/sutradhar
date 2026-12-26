@@ -8,8 +8,9 @@ import { readFileSync, existsSync } from 'node:fs';
 const ONLY = process.env.E2E_ONLY ? new RegExp(process.env.E2E_ONLY, 'i') : null;
 const only = (t, name, fn) => t.test(name, { skip: !!(ONLY && !ONLY.test(name) && name !== 'connects and navigates') }, fn);
 
-export async function scenario(t, { launch, engine }) {
+export async function scenario(t, { launch, engine, home = 'chromium' }) {
   const sb = sandbox();
+  sb.env.SUTRADHAR_BROWSER = home;
   const site = await fixtures();
   const daemon = startDaemon(sb);
   await until(() => existsSync(sb.env.SUTRADHAR_SOCKET), 5000, 'daemon socket');
@@ -20,6 +21,12 @@ export async function scenario(t, { launch, engine }) {
   a = await agent(sb);
   const c = a.client;
   const listed = await until(async () => { const r = await c.browsers.mutate({}); return r.includes('*') ? r : null; }, 40000, `browser to connect\n${browser.stderr().slice(-2000)}\n${daemon.stderr()}`);
+  await t.test('the host names the browser\'s own process, so a restart can be told from an update', async () => {
+    const run = /"event":"connected".*"run":"(\d+):(\d+)"/.exec(readFileSync(join(sb.env.XDG_STATE_HOME, 'sutradhar/log.jsonl'), 'utf8'));
+    assert.ok(run, 'process and start time are known');
+    const args = readFileSync(`/proc/${run[1]}/cmdline`, 'utf8');
+    assert.ok(/profile/.test(args) && !/--type=|-contentproc/.test(args), `the main process, not a helper: ${args.replaceAll('\0', ' ').slice(0, 160)}`);
+  });
   const snap = async (o = {}) => c.snapshot.query(o);
   const act = async (steps, o = {}) => c.act.mutate({ steps, ...o });
   const text = async (sel) => (await c.find.query({ query: sel, limit: 1 }));

@@ -7,7 +7,7 @@
 // extension tries again later.
 
 import { createLineReader, splitFrame } from '../../protocol/src/framing.ts';
-import { readlinkSync } from 'node:fs';
+import { readFileSync, readlinkSync } from 'node:fs';
 import { connectRaw } from './client.ts';
 
 export async function runHost() {
@@ -16,7 +16,10 @@ export async function runHost() {
   // Tell the daemon which program started us: Zen calls itself "Firefox" to extensions.
   let exe = '';
   try { exe = readlinkSync(`/proc/${process.ppid}/exe`); } catch { /* not Linux */ }
-  sock.write(JSON.stringify({ t: 'meta', exe }) + '\n');
+  // Which run of the browser this is: its process and start time (field 22, after the name in brackets).
+  let start = '';
+  try { start = readFileSync(`/proc/${process.ppid}/stat`, 'utf8').split(') ').at(-1)!.split(' ')[19] ?? ''; } catch { /* not Linux */ }
+  sock.write(JSON.stringify({ t: 'meta', exe, pid: process.ppid, start }) + '\n');
 
   const writeNative = (json: string) => {
     const body = Buffer.from(json, 'utf8');

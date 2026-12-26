@@ -16,6 +16,8 @@ export interface Config {
   approve: { enabled: boolean; timeout_minutes: number };
   os_input: { enabled: boolean; auto_retry: boolean };
   notify: { enabled: boolean };
+  /** home: the browser with the user's logins ("zen", "chrome"…); empty: the system's default browser. */
+  browsers: { home: string };
   sites: Record<string, SiteRule>;
 }
 
@@ -24,6 +26,7 @@ const DEFAULTS: Config = {
   approve: { enabled: false, timeout_minutes: 5 },
   os_input: { enabled: true, auto_retry: true },
   notify: { enabled: true },
+  browsers: { home: '' },
   sites: {},
 };
 
@@ -38,6 +41,7 @@ export function loadConfig(): Config {
     approve: { ...DEFAULTS.approve, ...(raw.approve ?? {}) },
     os_input: { ...DEFAULTS.os_input, ...(raw.os_input ?? {}) },
     notify: { ...DEFAULTS.notify, ...(raw.notify ?? {}) },
+    browsers: { ...DEFAULTS.browsers, ...(raw.browsers ?? {}) },
     sites: raw.sites ?? {},
   };
   if (process.env.SUTRADHAR_NO_OS_INPUT) cached.os_input.enabled = false;

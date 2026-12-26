@@ -13,7 +13,7 @@ export async function stopAll(from: string) {
     s.calls.clear();
   }
   settleAll('stopped');
-  if (takeover.paused) { takeover.paused = false; await Promise.all([...D.browsers.values()].map((b) => b.client.ui.paused.mutate({ paused: false }).catch(() => {}))); }
+  if (takeover.paused) { takeover.paused = false; takeover.total += Date.now() - takeover.since; await Promise.all([...D.browsers.values()].map((b) => b.client.ui.paused.mutate({ paused: false }).catch(() => {}))); }
   await Promise.all([...D.browsers.values()].map((b) => b.client.ui.stop.mutate().catch(() => {})));
   log({ event: 'stop', from, calls }); barChanged();
   notify({ title: 'Sutradhar stopped', body: `Every agent was stopped (${from}). They'll ask before carrying on.`, urgency: 'normal' });
@@ -27,7 +27,7 @@ export function resume() {
 }
 
 /** The user took over (Pause): agents' calls and steps wait until they hand back. */
-export const takeover = { paused: false, since: 0 };
+export const takeover = { paused: false, since: 0, total: 0 };
 
 export async function pause(from: string) {
   if (takeover.paused) return true;
@@ -39,7 +39,7 @@ export async function pause(from: string) {
 
 export async function handback(from: string) {
   if (!takeover.paused) return true;
-  takeover.paused = false;
+  takeover.paused = false; takeover.total += Date.now() - takeover.since;
   await Promise.all([...D.browsers.values()].map((b) => b.client.ui.paused.mutate({ paused: false }).catch(() => {})));
   barChanged();
   log({ event: 'handback', from, ms: Date.now() - takeover.since });

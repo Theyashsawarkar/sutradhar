@@ -17,6 +17,7 @@ export async function openGate(g: Omit<Gate, 'id' | 'created' | 'resolve'>, time
   const cfg = loadConfig();
   const timeout = timeoutMs ?? (g.kind === 'handoff' ? cfg.handoff.timeout_minutes : cfg.approve.timeout_minutes) * 60000;
   const browser = D.browsers.get(g.browserId);
+  const opened = Date.now();
   let shown: Shown | undefined;
   let reminder: ReturnType<typeof setTimeout> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -62,6 +63,8 @@ export async function openGate(g: Omit<Gate, 'id' | 'created' | 'resolve'>, time
   clearTimeout(reminder); clearTimeout(timer);
   shown?.close();
   D.gates.delete(id);
+  const waiting = D.sessions.get(g.session);
+  if (waiting) waiting.held = (waiting.held ?? 0) + Date.now() - opened;
   barChanged();
   // Back to "acting" (the step continues or the act call returns and clears it).
   browser?.client.ui.show.mutate({ tab: g.tab, state: { mode: 'acting', session: g.session } }).catch(() => {});

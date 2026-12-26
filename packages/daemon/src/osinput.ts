@@ -49,6 +49,8 @@ export async function findWindow(kind: string, title: string): Promise<Node> {
   if (!wins.length) throw new Error(`no ${kind} window found in sway`);
   const t = title.slice(0, 40);
   const byTitle = wins.filter((w) => t && (w.name ?? '').includes(t));
+  // Never another window of the same family: real input would land in it.
+  if (!byTitle.length && wins.length > 1) throw new Error(`can't tell which ${kind} window shows "${t}"`);
   const pool = byTitle.length ? byTitle : wins;
   return pool.find((w) => w.focused) ?? pool.find((w) => w.visible) ?? pool[0];
 }

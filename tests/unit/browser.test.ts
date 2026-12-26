@@ -8,10 +8,12 @@ process.env.XDG_STATE_HOME = dir; process.env.XDG_CONFIG_HOME = dir; process.env
 const opened = join(dir, 'opened'), script = join(dir, 'open.sh');
 writeFileSync(script, `#!/bin/sh\necho x >> "${opened}"\n`, { mode: 0o755 });
 process.env.SUTRADHAR_BROWSER_LAUNCH = script;   // never the real browser
-const { browserKind, ensureBrowser, isRunning } = await import('../../packages/daemon/src/browser.ts');
+process.env.SUTRADHAR_BROWSER = 'zen';
+const { ensureBrowser, isRunning } = await import('../../packages/daemon/src/browser.ts');
+const { browserKind } = await import('../../packages/daemon/src/home.ts');
 const { D } = await import('../../packages/daemon/src/state.ts');
 const times = () => (existsSync(opened) ? readFileSync(opened, 'utf8').trim().split('\n').length : 0);
-const connect = (id = 'zen') => D.browsers.set(id, { id } as any);
+const connect = (id = 'zen') => D.browsers.set(id, { id, hello: { kind: id }, connectedAt: Date.now() } as any);
 
 beforeEach(() => { rmSync(opened, { force: true }); D.browsers.clear(); process.env.SUTRADHAR_BROWSER_RUNNING = '0'; process.env.SUTRADHAR_BROWSER_WAIT_MS = '1500'; });
 afterEach(() => { D.browsers.clear(); });
@@ -19,23 +21,25 @@ afterEach(() => { D.browsers.clear(); });
 describe('one browser, however many ask', () => {
   it('opens one for agents that ask at the same moment, and all get it', async () => {
     const asks = [ensureBrowser(), ensureBrowser(), ensureBrowser()];
-    setTimeout(connect, 300);
+    setTimeout(() => connect(), 300);
     expect(await Promise.all(asks)).toEqual(['zen', 'zen', 'zen']);
     expect(times()).toBe(1);
   });
-  it('uses the connected one', async () => {
-    connect('chrome'); expect(await ensureBrowser()).toBe('chrome'); expect(times()).toBe(0);
+  it("uses the user's own when it's connected; another browser doesn't count as it", async () => {
+    connect('chrome'); connect('zen'); expect(await ensureBrowser()).toBe('zen'); expect(times()).toBe(0);
+    D.browsers.delete('zen'); setTimeout(() => connect(), 300);
+    expect(await ensureBrowser()).toBe('zen'); expect(times()).toBe(1);
   });
   it('waits for a browser that is open and still connecting, and never opens a second', async () => {
     process.env.SUTRADHAR_BROWSER_RUNNING = '1';
-    setTimeout(connect, 300); expect(await ensureBrowser()).toBe('zen'); expect(times()).toBe(0);
+    setTimeout(() => connect(), 300); expect(await ensureBrowser()).toBe('zen'); expect(times()).toBe(0);
     D.browsers.clear(); process.env.SUTRADHAR_BROWSER_WAIT_MS = '200';
     await expect(ensureBrowser()).rejects.toThrow(/open, but its sutradhar extension/); expect(times()).toBe(0);
   });
   it('says so when it never connects, and a later ask tries again', async () => {
     process.env.SUTRADHAR_BROWSER_WAIT_MS = '200';
     await expect(ensureBrowser()).rejects.toThrow(/didn't connect/);
-    process.env.SUTRADHAR_BROWSER_WAIT_MS = '1500'; setTimeout(connect, 300);
+    process.env.SUTRADHAR_BROWSER_WAIT_MS = '1500'; setTimeout(() => connect(), 300);
     expect(await ensureBrowser()).toBe('zen'); expect(times()).toBe(2);
   });
   it('a command that cannot start is an error, not a hang', async () => {

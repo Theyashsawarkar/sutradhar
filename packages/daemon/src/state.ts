@@ -12,6 +12,8 @@ export interface BrowserConn {
   hello: Hello;
   client: TRPCClient<BrowserRouter>;
   connectedAt: number;
+  /** Which run of the browser this is (its process and start time): tab ids live as long as it does. */
+  run: string;
   events: { time: number; kind: string; tab?: number; data: any }[];
 }
 
@@ -38,6 +40,10 @@ export interface Session {
   doing?: string;
   site?: string;
   why?: string;
+  /** Milliseconds its calls stood still for the user (cards), so they don't count towards a call's limit. */
+  held?: number;
+  /** The browser its current tab was in, when that browser restarted: said once, on its next call. */
+  lost?: string;
 }
 
 export type Outcome = 'handoff-done' | 'handoff-declined' | 'approved' | 'denied' | 'timeout' | 'stopped';
@@ -64,6 +70,8 @@ export interface Conn {
   sessionId?: string;
   /** The browser executable, as the native host saw its parent. */
   exe?: string;
+  /** The browser's process and its start time, from the host; without them (an old host) every connection is a run of its own. */
+  run?: string;
   /** The agent's working directory (pranali's hello, or the CLI's session_start). */
   cwd?: string;
 }
@@ -72,8 +80,12 @@ export const D = {
   browsers: new Map<string, BrowserConn>(),
   sessions: new Map<string, Session>(),
   gates: new Map<string, Gate>(),
+  /** Browsers that went away: which run it was, and when. */
+  gone: new Map<string, { run: string; at: number }>(),
   seq: 0,
   started: Date.now(),
+  /** In every session's id, so an id is never used by two agents, also across restarts (the extension remembers a tab's owner by it). */
+  tag: Math.floor(Date.now() / 1000 - 1_735_689_600).toString(36),
 };
 
 export function log(entry: Record<string, unknown>) {

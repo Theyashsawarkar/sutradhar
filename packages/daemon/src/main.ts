@@ -86,8 +86,11 @@ async function main(argv: string[]) {
       if (!a) { console.log(`daemon: not running (${paths.socket})`); process.exitCode = 1; return; }
       const s = await a.client.status.query();
       console.log(`daemon: running (pid ${s.pid}) on ${s.socket}`);
-      console.log(`browsers: ${s.browsers.length ? '' : 'none connected'}`);
-      for (const b of s.browsers) console.log(`  ${b.id}: ${b.name} ${b.version}, extension ${b.extension}`);
+      // "browsers:" is home alone: scripts (Kīrti) read it as "is the user's browser there?".
+      const line = (b: typeof s.browsers[number]) => console.log(`  ${b.id}: ${b.name} ${b.version}, extension ${b.extension}`);
+      const home = s.browsers.filter((b) => b.id === s.home), others = s.browsers.filter((b) => b.id !== s.home);
+      console.log(`browsers: ${home.length ? '' : 'none connected'}`); home.forEach(line);
+      if (others.length) { console.log('other browsers:'); others.forEach(line); }
       console.log(`agents: ${s.sessions.length ? '' : 'none'}`);
       for (const x of s.sessions) console.log(`  ${x.id}${x.client ? ` (${x.client})` : ''}${x.stopped ? ' (stopped)' : ''}: ${x.browser ?? '-'} tabs ${x.tabs.join(', ') || '-'}`);
       if (s.paused) console.log('paused: you have control (sutradhar handback)');

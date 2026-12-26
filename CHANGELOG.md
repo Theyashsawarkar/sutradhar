@@ -1,5 +1,15 @@
 # Changelog
 
+- **Several browsers, never mixed up.** Tab ids are sutradhar's own now, unique over every browser and every restart; each step goes to the browser its tab is in. Before, a browser's own number could come to mean the user's tab in another browser, or in the same one after it restarted. Session names are never used twice either. After a daemon restart an agent's tabs are closed and it opens new ones.
+- **Home is asked for by name**: `$SUTRADHAR_BROWSER`, `[browsers] home` in config.toml, else the system's default browser. The browser that connected last used to win. If only another browser is connected, calls say so instead of using it; `sutradhar status` lists it under "other browsers".
+- **A browser that goes away is an error, never another browser in its place.** A call waits up to 10 s for it (an extension update), then says the last step may or may not have happened.
+- **One browser for everyone who asks**: `sutradhar browser` opens the default browser when it isn't connected, once, in a systemd scope of its own, so it doesn't end with the job that asked.
+- **No call hangs for good**: 60 s, plus the waits an `act` or `wait_for` asked for. Time spent on a card or in Pause doesn't count. (Two `eval_js` calls once sat there for three days.)
+- `once` on a click that publishes or sends: sutradhar never repeats it by itself.
+- Real mouse and keyboard only go to a window that surely shows the tab.
+- **For a status bar**: `sutradhar bar` prints what it's doing as JSON, `$SUTRADHAR_BAR_SIGNAL=N` signals waybar when that changes; `sutradhar pause --toggle`; `sutradhar watch` goes to the tab that waits for the user first.
+- The daemon's process is called `sutradhar`, so earlyoom's `node` rule no longer picks it first.
+
 ## 0.1.14 (2026-12-15)
 
 - **Leftover tabs go after an update or a browser restart too.** The extension kept which agent owned which tab only in memory, so an update (or a restart) forgot them and the sweep took leftover sutra tabs for the user's. Owners are now saved in the extension's storage and taken back when it starts, for tabs still in the sutra group; a sutra tab with no saved owner counts as a leftover. The sweep on connect then closes what no live session owns. The user's own tabs are never in that group, so they're never touched. No new permission.

@@ -8,16 +8,12 @@
 import { execFile, spawn } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { promisify } from 'node:util';
-import { D, log } from './state.ts';
+import { browserKind, defaultBrowser, homeBrowser, homeName } from './home.ts';
+import { log } from './state.ts';
 
 const run = promisify(execFile);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const waitMs = () => Number(process.env.SUTRADHAR_BROWSER_WAIT_MS) || 90000;
-
-/** "zen.desktop" → "zen": what the browser's processes are called. */
-export function browserKind(desktop: string): string {
-  return ['zen', 'librewolf', 'floorp', 'waterfox', 'firefox', 'brave', 'vivaldi', 'opera', 'chromium', 'chrome', 'edge'].find((k) => desktop.toLowerCase().includes(k)) ?? '';
-}
 
 /** Is this browser already running (a real window, not a headless one)? */
 export function isRunning(kind: string, proc = '/proc'): boolean {
@@ -32,10 +28,6 @@ export function isRunning(kind: string, proc = '/proc'): boolean {
     } catch { /* gone, or not ours */ }
   }
   return false;
-}
-
-async function defaultBrowser(): Promise<string> {
-  try { return (await run('xdg-settings', ['get', 'default-web-browser'], { timeout: 10000 })).stdout.trim(); } catch { return ''; }
 }
 
 async function launch(desktop: string) {
@@ -53,27 +45,29 @@ async function launch(desktop: string) {
 
 async function connected(ms: number) {
   const end = Date.now() + ms;
-  while (!D.browsers.size && Date.now() < end) await sleep(100);
-  return D.browsers.size > 0;
+  for (;;) { const b = await homeBrowser(); if (b || Date.now() > end) return b?.id; await sleep(100); }
 }
 
 let opening: Promise<string> | undefined;
 
-/** A connected browser's id; opens the default one when none is. Everyone who asks meanwhile gets the same one. */
-export function ensureBrowser(): Promise<string> {
-  const have = [...D.browsers.keys()][0];
-  if (have) return Promise.resolve(have);
+/** Home's id (the user's own browser), opened when it isn't connected. Everyone who asks meanwhile gets the same one. */
+export async function ensureBrowser(): Promise<string> {
+  const have = await homeBrowser();
+  if (have) return have.id;
   opening ??= (async () => {
-    const desktop = process.env.SUTRADHAR_BROWSER_LAUNCH ? '' : await defaultBrowser();
-    if (isRunning(browserKind(desktop))) {
+    const home = await homeName(), desktop = process.env.SUTRADHAR_BROWSER_LAUNCH ? '' : await defaultBrowser();
+    if (home && desktop && browserKind(desktop) !== home) throw new Error(`home is ${home}, which isn't the system's default browser: open it yourself`);
+    if (isRunning(home)) {
       // Open already: its extension is on its way (it reconnects within seconds). A second one would only be in the way.
-      if (!await connected(Math.min(30000, waitMs()))) throw new Error('your browser is open, but its sutradhar extension isn\'t connected (is it on?)');
-    } else {
-      log({ event: 'browser-open', browser: desktop || 'default' });
-      await launch(desktop);
-      if (!await connected(waitMs())) throw new Error('opened the default browser, but it didn\'t connect (is its sutradhar extension on?)');
+      const id = await connected(Math.min(30000, waitMs()));
+      if (!id) throw new Error(`your browser (${home}) is open, but its sutradhar extension isn't connected (is it on?)`);
+      return id;
     }
-    return [...D.browsers.keys()][0];
+    log({ event: 'browser-open', browser: desktop || 'default' });
+    await launch(desktop);
+    const id = await connected(waitMs());
+    if (!id) throw new Error('opened the default browser, but it didn\'t connect (is its sutradhar extension on?)');
+    return id;
   })().finally(() => { opening = undefined; });
   return opening;
 }

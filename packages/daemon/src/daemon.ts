@@ -4,7 +4,7 @@
 // served right here (what pranali connects to). systemd may hand it both
 // sockets (sutradhar.socket, sutradhar-mcp.socket); see runtime.ts.
 
-import { chmodSync, unlinkSync } from 'node:fs';
+import { chmodSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { dirname } from 'node:path';
 import { createPeer, type Frame } from '../../protocol/src/rpc.ts';
@@ -14,6 +14,8 @@ import { agentRouter, type AgentRouter } from './agent-router.ts';
 import { createMcpServer, draining, SocketTransport } from './mcp.ts';
 import { barChanged, watchTarget, writeBar } from './bar.ts';
 import { ensureBrowser } from './browser.ts';
+import { homeBrowser } from './home.ts';
+import { fromBrowser, inbound, toBrowser } from './tabs.ts';
 import { clients, hubRouter } from './hub-router.ts';
 import { paths } from './paths.ts';
 import { acquireLock, activatedFds, checkSocketPath, leftover, privateDir } from './runtime.ts';
@@ -27,9 +29,10 @@ import { z } from 'zod';
 
 /** For the `sutradhar` CLI (status, stop, resume). */
 const adminRouter = t.router({
-  status: t.procedure.query(() => ({
+  status: t.procedure.query(async () => ({
     pid: process.pid, started: D.started, socket: paths.socket,
     browsers: [...D.browsers.values()].map((b) => ({ id: b.id, name: b.hello.name, version: b.hello.version, engine: b.hello.engine, extension: b.hello.extension })),
+    home: (await homeBrowser())?.id,
     sessions: [...D.sessions.values()].map((s) => ({ id: s.id, client: s.client, browser: s.browserId, tabs: [...s.tabs], stopped: s.stopped })),
     gates: [...D.gates.values()].map(({ resolve: _r, ...g }) => g),
     paused: takeover.paused,
@@ -73,7 +76,13 @@ let connSeq = 0;
 /** One connection's end in the daemon: frames in, frames out. Agent sockets, browsers and MCP sessions all go through it. */
 function attach(send: (f: Frame) => void) {
   const conn: Conn = { id: ++connSeq };
-  const peer = createPeer<BrowserRouter>({ router: rootRouter, ctx: () => ({ conn }), send, idPrefix: 'd' });
+  const peer = createPeer<BrowserRouter>({ router: rootRouter, ctx: () => ({ conn }), send, idPrefix: 'd',
+    // A browser only ever hears its own tab numbers, and agents only ours.
+    translate: {
+      out: (_path, input) => toBrowser(conn.run!, input),
+      back: (path, data) => fromBrowser(conn.run!, path, data),
+      in: (_path, input) => (conn.role === 'browser' ? inbound(conn.run!, input) : input),
+    } });
   clients.set(conn.id, peer.client);
   const gone = () => {
     peer.close('peer disconnected');
@@ -82,6 +91,7 @@ function attach(send: (f: Frame) => void) {
       const b = D.browsers.get(conn.browserId);
       if (b && b.client === peer.client) {
         D.browsers.delete(conn.browserId);
+        D.gone.set(conn.browserId, { run: b.run, at: Date.now() });
         // A gate waiting in a browser that went away can't be answered there.
         for (const g of [...D.gates.values()]) if (g.browserId === conn.browserId) g.resolve('stopped');
         log({ browser: conn.browserId, event: 'disconnected' });
@@ -110,7 +120,7 @@ function serve(sock: Socket) {
   sock.on('data', createLineReader((line) => {
     let f: Frame;
     try { f = JSON.parse(line); } catch { return; }
-    if ((f as { t: string }).t === 'meta') { end.conn.exe = String((f as unknown as { exe?: string }).exe ?? ''); return; }
+    if ((f as { t: string }).t === 'meta') { const m = f as unknown as { exe?: string; pid?: number; start?: string }; end.conn.exe = String(m.exe ?? ''); if (m.pid && m.start) end.conn.run = `${m.pid}:${m.start}`; return; }
     end.handle(f);
   }));
   sock.on('close', end.gone);
@@ -209,6 +219,8 @@ function busy() {
 export const DRAIN_MS = 20000;
 
 export async function runDaemon() {
+  // earlyoom frees memory by ending node processes first (by this name): the daemon isn't one to end.
+  try { writeFileSync('/proc/self/comm', 'sutradhar'); } catch { /* not Linux */ }
   const fds = activatedFds();
   try {
     privateDir(dirname(paths.socket), fds.main === undefined);

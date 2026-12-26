@@ -11,6 +11,7 @@ import { openGate, settle } from './gates.ts';
 import * as os from './osinput.ts';
 import { D, log, readLog, sweepTabs } from './state.ts';
 import { browserProc, t } from './trpc.ts';
+import { dropRun, forgetTab } from './tabs.ts';
 import { handback, pause, resume, stopAll, takeover } from './control.ts';
 import { recorder, startRecording, stopRecording, workingTab } from './record.ts';
 import type { BrowserRouter, PageGeometry } from '../../../extension/src/background/router.ts';
@@ -37,8 +38,16 @@ export const hubRouter = t.router({
     const client = clients.get(ctx.conn.id)!;
     ctx.conn.role = 'browser';
     ctx.conn.browserId = id;
-    D.browsers.set(id, { id, hello: input, client, connectedAt: Date.now(), events: [] });
-    log({ browser: id, event: 'connected', name: input.name, version: input.version });
+    const run = (ctx.conn.run ??= `conn-${ctx.conn.id}`);
+    // Another run than before: the browser numbered its tabs anew, so what we knew of them is void.
+    const before = D.browsers.get(id)?.run ?? D.gone.get(id)?.run;
+    if (before !== undefined && before !== run) {
+      const dead = new Set(dropRun(before));
+      for (const s of D.sessions.values()) { for (const x of [...s.tabs]) if (dead.has(x)) s.tabs.delete(x); if (s.tab !== undefined && dead.has(s.tab)) { s.tab = undefined; s.lost = input.name; } }
+    }
+    D.gone.delete(id);
+    D.browsers.set(id, { id, hello: input, client, connectedAt: Date.now(), run, events: [] });
+    log({ browser: id, event: 'connected', name: input.name, version: input.version, run });
     const cfg = loadConfig();
     if (takeover.paused) void client.ui.paused.mutate({ paused: true }).catch(() => {});
     // Tabs left by agents that ended while this browser was away (or before a daemon restart) go now.
@@ -57,7 +66,8 @@ export const hubRouter = t.router({
       if (s && input.tab !== undefined) s.tabs.add(input.tab);
     }
     if (input.kind === 'tab-removed' && input.tab !== undefined) {
-      for (const s of D.sessions.values()) if (s.browserId === b.id) { s.tabs.delete(input.tab); if (s.tab === input.tab) s.tab = undefined; }
+      for (const s of D.sessions.values()) { s.tabs.delete(input.tab); if (s.tab === input.tab) s.tab = undefined; }
+      forgetTab(input.tab);
     }
     return true;
   }),
