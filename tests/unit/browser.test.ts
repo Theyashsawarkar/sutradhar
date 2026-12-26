@@ -1,0 +1,54 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const dir = mkdtempSync(join(tmpdir(), 'sutradhar-open-'));
+process.env.XDG_STATE_HOME = dir; process.env.XDG_CONFIG_HOME = dir; process.env.XDG_RUNTIME_DIR = dir;
+const opened = join(dir, 'opened'), script = join(dir, 'open.sh');
+writeFileSync(script, `#!/bin/sh\necho x >> "${opened}"\n`, { mode: 0o755 });
+process.env.SUTRADHAR_BROWSER_LAUNCH = script;   // never the real browser
+const { browserKind, ensureBrowser, isRunning } = await import('../../packages/daemon/src/browser.ts');
+const { D } = await import('../../packages/daemon/src/state.ts');
+const times = () => (existsSync(opened) ? readFileSync(opened, 'utf8').trim().split('\n').length : 0);
+const connect = (id = 'zen') => D.browsers.set(id, { id } as any);
+
+beforeEach(() => { rmSync(opened, { force: true }); D.browsers.clear(); process.env.SUTRADHAR_BROWSER_RUNNING = '0'; process.env.SUTRADHAR_BROWSER_WAIT_MS = '1500'; });
+afterEach(() => { D.browsers.clear(); });
+
+describe('one browser, however many ask', () => {
+  it('opens one for agents that ask at the same moment, and all get it', async () => {
+    const asks = [ensureBrowser(), ensureBrowser(), ensureBrowser()];
+    setTimeout(connect, 300);
+    expect(await Promise.all(asks)).toEqual(['zen', 'zen', 'zen']);
+    expect(times()).toBe(1);
+  });
+  it('uses the connected one', async () => {
+    connect('chrome'); expect(await ensureBrowser()).toBe('chrome'); expect(times()).toBe(0);
+  });
+  it('waits for a browser that is open and still connecting, and never opens a second', async () => {
+    process.env.SUTRADHAR_BROWSER_RUNNING = '1';
+    setTimeout(connect, 300); expect(await ensureBrowser()).toBe('zen'); expect(times()).toBe(0);
+    D.browsers.clear(); process.env.SUTRADHAR_BROWSER_WAIT_MS = '200';
+    await expect(ensureBrowser()).rejects.toThrow(/open, but its sutradhar extension/); expect(times()).toBe(0);
+  });
+  it('says so when it never connects, and a later ask tries again', async () => {
+    process.env.SUTRADHAR_BROWSER_WAIT_MS = '200';
+    await expect(ensureBrowser()).rejects.toThrow(/didn't connect/);
+    process.env.SUTRADHAR_BROWSER_WAIT_MS = '1500'; setTimeout(connect, 300);
+    expect(await ensureBrowser()).toBe('zen'); expect(times()).toBe(2);
+  });
+  it('a command that cannot start is an error, not a hang', async () => {
+    process.env.SUTRADHAR_BROWSER_LAUNCH = join(dir, 'missing');
+    await expect(ensureBrowser()).rejects.toThrow(); process.env.SUTRADHAR_BROWSER_LAUNCH = script;
+  });
+  it('tells a real window from a headless one and from other programs', () => {
+    delete process.env.SUTRADHAR_BROWSER_RUNNING;
+    const proc = join(dir, 'proc'); mkdirSync(proc, { recursive: true });
+    const put = (pid: string, ...argv: string[]) => { mkdirSync(join(proc, pid), { recursive: true }); writeFileSync(join(proc, pid, 'cmdline'), argv.join('\0') + '\0'); };
+    put('10', '/usr/bin/vim', 'zen.txt'); put('11', '/opt/zen/zen-bin', '--headless');
+    expect(isRunning('zen', proc)).toBe(false);
+    put('12', '/opt/zen/zen-bin'); expect(isRunning('zen', proc)).toBe(true); expect(isRunning('chrome', proc)).toBe(false);
+    expect(browserKind('zen-browser.desktop')).toBe('zen'); expect(browserKind('google-chrome.desktop')).toBe('chrome'); expect(browserKind('')).toBe('');
+  });
+});

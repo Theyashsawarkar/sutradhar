@@ -12,6 +12,8 @@ import { createLineReader } from '../../protocol/src/framing.ts';
 import type { BrowserRouter } from '../../../extension/src/background/router.ts';
 import { agentRouter, type AgentRouter } from './agent-router.ts';
 import { createMcpServer, draining, SocketTransport } from './mcp.ts';
+import { barChanged, watchTarget, writeBar } from './bar.ts';
+import { ensureBrowser } from './browser.ts';
 import { clients, hubRouter } from './hub-router.ts';
 import { paths } from './paths.ts';
 import { acquireLock, activatedFds, checkSocketPath, leftover, privateDir } from './runtime.ts';
@@ -37,6 +39,7 @@ const adminRouter = t.router({
   pause: t.procedure.mutation(() => pause('sutradhar pause')),
   handback: t.procedure.mutation(() => handback('sutradhar handback')),
   resume: t.procedure.mutation(() => resume()),
+  browser: t.procedure.mutation(() => ensureBrowser()),
   record: t.procedure.input(z.object({ action: z.enum(['start', 'stop', 'status']), format: z.enum(['gif', 'webm']).optional() })).mutation(async ({ input }) => {
     if (input.action === 'status') return recorder.current ? `recording tab ${recorder.current.tab}, ${recorder.current.frames} frames` : 'not recording';
     if (input.action === 'stop') return (await stopRecording()).path;
@@ -47,8 +50,9 @@ const adminRouter = t.router({
   }),
   /** Brings the tab sutradhar is working in to the front, so the user can watch. */
   watch: t.procedure.mutation(async () => {
-    const recent = [...D.sessions.values()].filter((s) => s.tab !== undefined && s.browserId).sort((a, b) => b.started - a.started)[0];
-    for (const b of [...D.browsers.values()]) {
+    // The tab that waits on the user first, else the one worked in last.
+    const recent = watchTarget();
+    for (const b of [...D.browsers.values()].sort((x, y) => Number(y.id === recent?.browserId) - Number(x.id === recent?.browserId))) {
       const tabs = await b.client.tabs.list.query().catch(() => []);
       const tab = (recent?.browserId === b.id && recent.tab) || tabs.find((x: any) => x.group === 'sutra' || x.agent)?.id;
       if (!tab) continue;
@@ -93,6 +97,7 @@ function attach(send: (f: Frame) => void) {
         D.sessions.delete(conn.sessionId);
         log({ session: conn.sessionId, event: 'session-end' });
         sweepTabs();
+        barChanged();
       }
     }
   };
@@ -240,6 +245,7 @@ export async function runDaemon() {
     lock.release();
     process.exit((e as { code?: string }).code === 'BUSY' ? 0 : 1);
   }
+  writeBar();   // a file left by a daemon that was killed says it still works
   log({ event: 'daemon-start', pid: process.pid, activated: Object.keys(fds) });
   console.error(`sutradhar daemon listening on ${paths.socket} (MCP sessions on ${paths.mcpSocket})${fds.main !== undefined || fds.mcp !== undefined ? ' (from systemd)' : ''}`);
 
@@ -258,6 +264,8 @@ export async function runDaemon() {
     log({ event: 'daemon-stop', pid: process.pid, unfinished: left });
     // 3. Waiting gates can't be answered any more; say goodbye, flushing what was written.
     settleAll('stopped');
+    D.sessions.clear();
+    writeBar();
     for (const tr of mcpTransports) tr.end();
     for (const s of mainSockets) s.end();
     const flushEnd = Date.now() + 1000;

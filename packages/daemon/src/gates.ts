@@ -4,6 +4,7 @@
 // forward with a yellow "Your turn" card, and the agent's call waits.
 
 import { randomUUID } from 'node:crypto';
+import { barChanged } from './bar.ts';
 import { loadConfig } from './config.ts';
 import { notify, type Shown } from './notify.ts';
 import { focusWindow } from './osinput.ts';
@@ -23,6 +24,7 @@ export async function openGate(g: Omit<Gate, 'id' | 'created' | 'resolve'>, time
   const outcome = await new Promise<Outcome>((resolve) => {
     const gate: Gate = { ...g, id, created: Date.now(), resolve };
     D.gates.set(id, gate);
+    barChanged();
     // The user sees sutradhar, never which agent is behind it.
     const who = 'sutradhar';
     const site = host(g.url);
@@ -60,6 +62,7 @@ export async function openGate(g: Omit<Gate, 'id' | 'created' | 'resolve'>, time
   clearTimeout(reminder); clearTimeout(timer);
   shown?.close();
   D.gates.delete(id);
+  barChanged();
   // Back to "acting" (the step continues or the act call returns and clears it).
   browser?.client.ui.show.mutate({ tab: g.tab, state: { mode: 'acting', session: g.session } }).catch(() => {});
   log({ session: g.session, gate: g.kind, url: g.url, title: g.title, what: g.what, outcome });

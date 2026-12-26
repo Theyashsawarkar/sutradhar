@@ -10,6 +10,8 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { Step } from '../../protocol/src/schemas.ts';
 import { needsApproval } from './config.ts';
+import { barChanged, noteCall } from './bar.ts';
+import { ensureBrowser } from './browser.ts';
 import { openGate } from './gates.ts';
 import { MIME, osAct } from './hub-router.ts';
 import { whileUserHasControl } from './control.ts';
@@ -84,6 +86,7 @@ async function tabFor(s: Session, tab?: number, open = true): Promise<{ b: Brows
 async function call<T>(s: Session, tool: string, detail: Record<string, unknown>, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const ac = new AbortController();
   s.calls.add(ac);
+  noteCall(s, tool, detail); barChanged();
   const started = Date.now();
   try {
     // While the user has taken over, a call waits (it doesn't fail) until they hand back.
@@ -95,7 +98,7 @@ async function call<T>(s: Session, tool: string, detail: Record<string, unknown>
     log({ session: s.id, tool, ...detail, ok: false, error: (e as Error).message, ms: Date.now() - started });
     if (ac.signal.aborted) throw new TRPCError({ code: 'CLIENT_CLOSED_REQUEST', message: 'stopped by the user' });
     throw e;
-  } finally { s.calls.delete(ac); }
+  } finally { s.calls.delete(ac); s.lastUsed = Date.now(); barChanged(); }
 }
 
 async function approve(s: Session, b: BrowserConn, tab: number, title: string, what: string, why?: string, kind: 'approve' | 'eval' | 'cookies' = 'approve') {
@@ -246,6 +249,7 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
     .input(z.object({ ...TabArg, steps: z.array(Step).min(1), why: z.string().optional().describe("What the user asked for, in their words (shown when a step needs them)"), snapshot: z.boolean().optional().describe('Return a fresh snapshot after') }))
     .mutation(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
+      if (input.why) s.why = input.why;
       const r = await call(s, 'act', { tab, steps: input.steps.map((x) => x.do).join(',') }, (signal) =>
         b.client.page.act.mutate({ tab, session: s.id, why: input.why, steps: input.steps }, { signal }));
       if (recorder.current?.tab === tab) void b.client.page.screenshot.query({ tab, format: 'jpeg', quality: 75, maxWidth: 1280 }).then((i) => frame(tab, i.data)).catch(() => {});
@@ -420,6 +424,7 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
     .mutation(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
       const info = await b.client.tabs.get.query({ tab });
+      if (input.why) s.why = input.why;
       const o = await call(s, 'handoff', { tab, task: input.task }, () => openGate({ kind: 'handoff', session: s.id, browserId: b.id, tab, url: info.url, title: input.task, why: input.why },
         input.timeoutMinutes ? input.timeoutMinutes * 60000 : undefined));
       const after = await b.client.tabs.get.query({ tab }).catch(() => info);

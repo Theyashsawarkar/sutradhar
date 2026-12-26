@@ -34,6 +34,10 @@ export interface Session {
   detachedAt?: number;
   /** When it last called a tool: an hour without one and its tabs are closed (it keeps its session). */
   lastUsed?: number;
+  /** For the status bar (bar.ts): what it's doing, on which site, and why (the user's request). */
+  doing?: string;
+  site?: string;
+  why?: string;
 }
 
 export type Outcome = 'handoff-done' | 'handoff-declined' | 'approved' | 'denied' | 'timeout' | 'stopped';
