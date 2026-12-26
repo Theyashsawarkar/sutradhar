@@ -25,7 +25,7 @@ describe('the bar', () => {
   it('works while a call runs, however long, and a while after the last one', () => {
     expect(barState(NOW, [sess({ calls: new Set([1]), lastUsed: NOW - 9e6 })] as any, [], false).class).toBe('working');
     expect(barState(NOW, [sess()] as any, [], false)).toMatchObject({ class: 'working', text: ' ' });
-    expect(barState(NOW, [sess(), sess({ id: 'claude#2', name: 'claude' })] as any, [], false).text).toBe('2');
+    expect(barState(NOW, [sess(), sess({ id: 'claude#2', name: 'claude' })] as any, [], false).text).toBe(' 2');
   });
   it('a step that waits on the user wins over everything', () => {
     const b = barState(NOW, [sess()] as any, [gate()] as any, true);

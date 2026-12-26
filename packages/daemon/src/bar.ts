@@ -59,7 +59,7 @@ export function barState(now = Date.now(), sessions: Iterable<Session> = D.sessi
   if (work.length > 6) lines.push(`and ${work.length - 6} more`);
   lines.push(`<small>Click: ${kind === 'waiting' ? 'go to the tab that waits' : 'watch it work'}  ·  right click: ${paused ? 'hand back' : 'take over'}</small>`);
   const n = kind === 'waiting' ? wait.length : work.length;
-  return { text: n > 1 ? String(n) : ' ', class: kind, alt: kind, tooltip: lines.join('\n') };
+  return { text: n > 1 ? ` ${n}` : ' ', class: kind, alt: kind, tooltip: lines.join('\n') };
 }
 
 export const barFile = () => process.env.SUTRADHAR_BAR_FILE || join(dirname(paths.socket), 'bar.json');
