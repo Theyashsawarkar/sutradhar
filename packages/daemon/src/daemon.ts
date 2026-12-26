@@ -4,7 +4,7 @@
 // served right here (what pranali connects to). systemd may hand it both
 // sockets (sutradhar.socket, sutradhar-mcp.socket); see runtime.ts.
 
-import { chmodSync, unlinkSync } from 'node:fs';
+import { chmodSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { dirname } from 'node:path';
 import { createPeer, type Frame } from '../../protocol/src/rpc.ts';
@@ -12,6 +12,10 @@ import { createLineReader } from '../../protocol/src/framing.ts';
 import type { BrowserRouter } from '../../../extension/src/background/router.ts';
 import { agentRouter, type AgentRouter } from './agent-router.ts';
 import { createMcpServer, draining, SocketTransport } from './mcp.ts';
+import { barChanged, watchTarget, writeBar } from './bar.ts';
+import { ensureBrowser } from './browser.ts';
+import { homeBrowser } from './home.ts';
+import { fromBrowser, inbound, toBrowser } from './tabs.ts';
 import { clients, hubRouter } from './hub-router.ts';
 import { paths } from './paths.ts';
 import { acquireLock, activatedFds, checkSocketPath, leftover, privateDir } from './runtime.ts';
@@ -25,9 +29,10 @@ import { z } from 'zod';
 
 /** For the `sutradhar` CLI (status, stop, resume). */
 const adminRouter = t.router({
-  status: t.procedure.query(() => ({
+  status: t.procedure.query(async () => ({
     pid: process.pid, started: D.started, socket: paths.socket,
     browsers: [...D.browsers.values()].map((b) => ({ id: b.id, name: b.hello.name, version: b.hello.version, engine: b.hello.engine, extension: b.hello.extension })),
+    home: (await homeBrowser())?.id,
     sessions: [...D.sessions.values()].map((s) => ({ id: s.id, client: s.client, browser: s.browserId, tabs: [...s.tabs], stopped: s.stopped })),
     gates: [...D.gates.values()].map(({ resolve: _r, ...g }) => g),
     paused: takeover.paused,
@@ -37,6 +42,7 @@ const adminRouter = t.router({
   pause: t.procedure.mutation(() => pause('sutradhar pause')),
   handback: t.procedure.mutation(() => handback('sutradhar handback')),
   resume: t.procedure.mutation(() => resume()),
+  browser: t.procedure.mutation(() => ensureBrowser()),
   record: t.procedure.input(z.object({ action: z.enum(['start', 'stop', 'status']), format: z.enum(['gif', 'webm']).optional() })).mutation(async ({ input }) => {
     if (input.action === 'status') return recorder.current ? `recording tab ${recorder.current.tab}, ${recorder.current.frames} frames` : 'not recording';
     if (input.action === 'stop') return (await stopRecording()).path;
@@ -47,8 +53,9 @@ const adminRouter = t.router({
   }),
   /** Brings the tab sutradhar is working in to the front, so the user can watch. */
   watch: t.procedure.mutation(async () => {
-    const recent = [...D.sessions.values()].filter((s) => s.tab !== undefined && s.browserId).sort((a, b) => b.started - a.started)[0];
-    for (const b of [...D.browsers.values()]) {
+    // The tab that waits on the user first, else the one worked in last.
+    const recent = watchTarget();
+    for (const b of [...D.browsers.values()].sort((x, y) => Number(y.id === recent?.browserId) - Number(x.id === recent?.browserId))) {
       const tabs = await b.client.tabs.list.query().catch(() => []);
       const tab = (recent?.browserId === b.id && recent.tab) || tabs.find((x: any) => x.group === 'sutra' || x.agent)?.id;
       if (!tab) continue;
@@ -69,7 +76,13 @@ let connSeq = 0;
 /** One connection's end in the daemon: frames in, frames out. Agent sockets, browsers and MCP sessions all go through it. */
 function attach(send: (f: Frame) => void) {
   const conn: Conn = { id: ++connSeq };
-  const peer = createPeer<BrowserRouter>({ router: rootRouter, ctx: () => ({ conn }), send, idPrefix: 'd' });
+  const peer = createPeer<BrowserRouter>({ router: rootRouter, ctx: () => ({ conn }), send, idPrefix: 'd',
+    // A browser only ever hears its own tab numbers, and agents only ours.
+    translate: {
+      out: (_path, input) => toBrowser(conn.run!, input),
+      back: (path, data) => fromBrowser(conn.run!, path, data),
+      in: (_path, input) => (conn.role === 'browser' ? inbound(conn.run!, input) : input),
+    } });
   clients.set(conn.id, peer.client);
   const gone = () => {
     peer.close('peer disconnected');
@@ -78,6 +91,7 @@ function attach(send: (f: Frame) => void) {
       const b = D.browsers.get(conn.browserId);
       if (b && b.client === peer.client) {
         D.browsers.delete(conn.browserId);
+        D.gone.set(conn.browserId, { run: b.run, at: Date.now() });
         // A gate waiting in a browser that went away can't be answered there.
         for (const g of [...D.gates.values()]) if (g.browserId === conn.browserId) g.resolve('stopped');
         log({ browser: conn.browserId, event: 'disconnected' });
@@ -93,6 +107,7 @@ function attach(send: (f: Frame) => void) {
         D.sessions.delete(conn.sessionId);
         log({ session: conn.sessionId, event: 'session-end' });
         sweepTabs();
+        barChanged();
       }
     }
   };
@@ -105,7 +120,7 @@ function serve(sock: Socket) {
   sock.on('data', createLineReader((line) => {
     let f: Frame;
     try { f = JSON.parse(line); } catch { return; }
-    if ((f as { t: string }).t === 'meta') { end.conn.exe = String((f as unknown as { exe?: string }).exe ?? ''); return; }
+    if ((f as { t: string }).t === 'meta') { const m = f as unknown as { exe?: string; pid?: number; start?: string }; end.conn.exe = String(m.exe ?? ''); if (m.pid && m.start) end.conn.run = `${m.pid}:${m.start}`; return; }
     end.handle(f);
   }));
   sock.on('close', end.gone);
@@ -204,6 +219,8 @@ function busy() {
 export const DRAIN_MS = 20000;
 
 export async function runDaemon() {
+  // earlyoom frees memory by ending node processes first (by this name): the daemon isn't one to end.
+  try { writeFileSync('/proc/self/comm', 'sutradhar'); } catch { /* not Linux */ }
   const fds = activatedFds();
   try {
     privateDir(dirname(paths.socket), fds.main === undefined);
@@ -240,6 +257,7 @@ export async function runDaemon() {
     lock.release();
     process.exit((e as { code?: string }).code === 'BUSY' ? 0 : 1);
   }
+  writeBar();   // a file left by a daemon that was killed says it still works
   log({ event: 'daemon-start', pid: process.pid, activated: Object.keys(fds) });
   console.error(`sutradhar daemon listening on ${paths.socket} (MCP sessions on ${paths.mcpSocket})${fds.main !== undefined || fds.mcp !== undefined ? ' (from systemd)' : ''}`);
 
@@ -258,6 +276,8 @@ export async function runDaemon() {
     log({ event: 'daemon-stop', pid: process.pid, unfinished: left });
     // 3. Waiting gates can't be answered any more; say goodbye, flushing what was written.
     settleAll('stopped');
+    D.sessions.clear();
+    writeBar();
     for (const tr of mcpTransports) tr.end();
     for (const s of mainSockets) s.end();
     const flushEnd = Date.now() + 1000;

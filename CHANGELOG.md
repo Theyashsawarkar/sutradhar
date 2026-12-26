@@ -4,6 +4,15 @@
 
 - **A clearer "Your turn" card.** It now lists the steps, numbered, each with a small picture (press, type, log in, pay, CAPTCHA, done), with the one to do now in near-white and the rest dimmed; the button or field to use gets a peach ring and a "Press this" tag on the page, with an arrow from the card, redrawn on scroll, resize and drag (never on a timer). If the card would cover that element, it moves to a free corner first. The card wears Vayu's Spatial look (graphite; yellow waits, peach says look here, green is done). Gated clicks get their steps from the daemon ("Press “Buy Now”", then Done); agents can pass `steps` and a `ref` to ring with the `handoff` tool. Only an element in the top frame is ringed.
 - **Drag the pill and the card out of the way.** The "sutradhar is working here" pill and the "Your turn" card sat fixed at the bottom right, right over the buttons many shops put there (a cart's Buy Now), so the user couldn't press the very button a handoff asked for. Both now move with a real mouse or touch drag (their buttons still click), stay inside the window, and keep the spot the user chose on every tab and page, saved in the extension's storage. No new permission.
+- **Several browsers, never mixed up.** Tab ids are sutradhar's own now, unique over every browser and every restart; each step goes to the browser its tab is in. Before, a browser's own number could come to mean the user's tab in another browser, or in the same one after it restarted. Session names are never used twice either. After a daemon restart an agent's tabs are closed and it opens new ones.
+- **Home is asked for by name**: `$SUTRADHAR_BROWSER`, `[browsers] home` in config.toml, else the system's default browser. The browser that connected last used to win. If only another browser is connected, calls say so instead of using it; `sutradhar status` lists it under "other browsers".
+- **A browser that goes away is an error, never another browser in its place.** A call waits up to 10 s for it (an extension update), then says the last step may or may not have happened.
+- **One browser for everyone who asks**: `sutradhar browser` opens the default browser when it isn't connected, once, in a systemd scope of its own, so it doesn't end with the job that asked.
+- **No call hangs for good**: 60 s, plus the waits an `act` or `wait_for` asked for. Time spent on a card or in Pause doesn't count. (Two `eval_js` calls once sat there for three days.)
+- `once` on a click that publishes or sends: sutradhar never repeats it by itself.
+- Real mouse and keyboard only go to a window that surely shows the tab.
+- **For a status bar**: `sutradhar bar` prints what it's doing as JSON, `$SUTRADHAR_BAR_SIGNAL=N` signals waybar when that changes; `sutradhar pause --toggle`; `sutradhar watch` goes to the tab that waits for the user first.
+- The daemon's process is called `sutradhar`, so earlyoom's `node` rule no longer picks it first.
 
 ## 0.1.14 (2026-12-15)
 

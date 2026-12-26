@@ -107,7 +107,7 @@ async function typingDelay(ctx: ActContext, length: number) {
   return Math.max(3, Math.min(28, Math.floor(4000 / Math.max(1, length))));
 }
 
-async function clickAt(ctx: ActContext, loc: Located, step: { button?: 'left' | 'right' | 'middle'; count?: number; modifiers?: string[]; trusted?: boolean }) {
+async function clickAt(ctx: ActContext, loc: Located, step: { button?: 'left' | 'right' | 'middle'; count?: number; modifiers?: string[]; trusted?: boolean; once?: boolean }) {
   const button = step.button ?? 'left', count = step.count ?? 1, mods = step.modifiers ?? [];
   await point(ctx, loc, true, `${count === 2 ? 'Double-clicking' : button === 'right' ? 'Right-clicking' : 'Clicking'} ${short(loc.p.what)}`);
   if (!isGecko && !Number.isNaN(loc.gx)) { await cdp.click(ctx.tabId, loc.gx, loc.gy, button, count, mods); return ''; }
@@ -119,8 +119,8 @@ async function clickAt(ctx: ActContext, loc: Located, step: { button?: 'left' | 
   if (isGecko && step.trusted && (await canUseRealInput(ctx))) { await osInput(ctx, { action: 'click', x: loc.gx, y: loc.gy, button, count, modifiers: mods }); return ' (real mouse)'; }
   const before = await content<number>(ctx.tabId, 0, 'changes');
   const url = (await ext.tabs.get(ctx.tabId)).url;
-  await content(ctx.tabId, loc.frameId, 'click', { target: loc.target, x: loc.p.x, y: loc.p.y, button, count, modifiers: mods });
-  if (isGecko && S.autoRetry && !Number.isNaN(loc.gx) && step.trusted !== false && button === 'left' && (await canUseRealInput(ctx))) {
+  await content(ctx.tabId, loc.frameId, 'click', { target: loc.target, x: loc.p.x, y: loc.p.y, button, count, modifiers: mods }, step.once);
+  if (isGecko && S.autoRetry && !step.once && !Number.isNaN(loc.gx) && step.trusted !== false && button === 'left' && (await canUseRealInput(ctx))) {
     await sleep(350);
     const after = await content<number>(ctx.tabId, 0, 'changes').catch(() => before + 1);
     const tab = await ext.tabs.get(ctx.tabId);
@@ -349,7 +349,8 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
 export async function act(ctx: ActContext, steps: Step[]) {
   const results: StepResult[] = [];
   const gen = S.stopGen;
-  S.agentTabs.set(ctx.tabId, ctx.session);
+  // Only in a tab that is this agent's: a number that came to mean another tab must never reach the user's page.
+  if (S.agentTabs.get(ctx.tabId) !== ctx.session) throw new Error('this tab is not yours (any more); call tabs');
   await content(ctx.tabId, 0, 'mode', { agent: true, risk: S.risk }).catch(() => {});
   await showActing(ctx.tabId, ctx.session, true);
   try {

@@ -26,6 +26,8 @@ export interface PeerOptions<Ctx> {
   idPrefix?: string;
   /** Prepended to every outgoing call's path ("hub." → the remote's `hub` sub-router). */
   pathPrefix?: string;
+  /** Rewrites what crosses the pipe (the daemon: its own tab ids ⇄ the browser's). `out` may throw: the call fails unsent. */
+  translate?: { out: (path: string, input: unknown) => unknown; back: (path: string, data: unknown) => unknown; in: (path: string, input: unknown) => unknown };
 }
 
 export interface Peer<Remote extends AnyTRPCRouter> {
@@ -59,7 +61,7 @@ export function createPeer<Remote extends AnyTRPCRouter, Ctx = unknown>(opts: Pe
       waiting.set(id, {
         resolve: (data) => {
           op.signal?.removeEventListener('abort', onAbort);
-          observer.next({ result: { type: 'data', data } as never });
+          observer.next({ result: { type: 'data', data: opts.translate ? opts.translate.back(op.path, data) : data } as never });
           observer.complete();
         },
         reject: (err) => {
@@ -74,10 +76,11 @@ export function createPeer<Remote extends AnyTRPCRouter, Ctx = unknown>(opts: Pe
         return () => {};
       }
       try {
-        opts.send({ t: 'req', id, path: (opts.pathPrefix ?? '') + op.path, type: op.type, input: op.input });
+        opts.send({ t: 'req', id, path: (opts.pathPrefix ?? '') + op.path, type: op.type, input: opts.translate ? opts.translate.out(op.path, op.input) : op.input });
       } catch (e) {
         waiting.delete(id);
-        observer.error(clientError({ code: 'INTERNAL_SERVER_ERROR', message: String(e) }));
+        op.signal?.removeEventListener('abort', onAbort);
+        observer.error(clientError({ code: 'BAD_REQUEST', message: (e as Error)?.message ?? String(e) }));
       }
       return () => {
         if (waiting.delete(id)) opts.send({ t: 'cancel', id });
@@ -96,7 +99,7 @@ export function createPeer<Remote extends AnyTRPCRouter, Ctx = unknown>(opts: Pe
         router: opts.router,
         path: frame.path,
         type: frame.type,
-        getRawInput: async () => frame.input,
+        getRawInput: async () => (opts.translate ? opts.translate.in(frame.path, frame.input) : frame.input),
         ctx: opts.ctx ? opts.ctx() : {},
         signal: ac.signal,
         batchIndex: 0,

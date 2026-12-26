@@ -24,6 +24,7 @@ export const Step = z.discriminatedUnion('do', [
   z.object({ do: z.literal('click'), ...Target.shape, ...Common,
     button: z.enum(['left', 'right', 'middle']).optional(),
     count: z.number().int().min(1).max(3).optional().describe('2 = double click'),
+    once: z.boolean().optional().describe('For a click that must not happen twice (publish, send): never repeated by sutradhar itself'),
     modifiers: z.array(Modifier).optional() }),
   z.object({ do: z.literal('hover'), ...Target.shape, ...Common }),
   z.object({ do: z.literal('move'), x: z.number(), y: z.number(), ...Common }),

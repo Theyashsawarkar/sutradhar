@@ -76,7 +76,7 @@ export function hub() {
 }
 
 /** Ask a frame's content script; injects it if the tab predates the extension. */
-export async function content<T = any>(tabId: number, frameId: number, op: string, args: object = {}): Promise<T> {
+export async function content<T = any>(tabId: number, frameId: number, op: string, args: object = {}, once = false): Promise<T> {
   const ask = () => ext.tabs.sendMessage(tabId, { to: 'content', op, args }, { frameId });
   let r: any;
   try {
@@ -86,6 +86,8 @@ export async function content<T = any>(tabId: number, frameId: number, op: strin
     await inject(tabId);
     r = await ask();
   }
+  // No answer: the page may have acted and gone. `once`: then it is never asked again.
+  if (r === undefined && once) throw new Error('the page did not answer: it may or may not have happened');
   if (r === undefined) { await inject(tabId); r = await ask(); }
   if (!r) throw new Error(`frame ${frameId} of tab ${tabId} did not answer (a browser page that extensions can't touch?)`);
   if (r.error) throw new Error(r.error);

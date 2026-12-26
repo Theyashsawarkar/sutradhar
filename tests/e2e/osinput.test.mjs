@@ -12,6 +12,7 @@ test('real mouse and keyboard in Zen', { timeout: 120000, skip: !nested ? 'run t
   const sb = sandbox();
   sb.env.SWAYSOCK = nested;
   delete sb.env.SUTRADHAR_NO_OS_INPUT;
+  sb.env.SUTRADHAR_BROWSER = 'zen';
   const site = await fixtures();
   const d = startDaemon(sb);
   await until(() => existsSync(sb.env.SUTRADHAR_SOCKET), 5000, 'daemon');

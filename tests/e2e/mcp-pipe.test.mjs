@@ -131,7 +131,7 @@ test('the hello: ok for sutradhar, refused for others, the old preamble still se
   assert.match(a.lines[1].result.instructions, /untrusted/);
   a.send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'log', arguments: {} } });
   await until(() => a.lines.length === 3, 8000, 'log');
-  assert.match(a.lines[2].result.content[0].text, /"session":"alpha#\d+"/);
+  assert.match(a.lines[2].result.content[0].text, /"session":"alpha#[\w.]+"/);
   a.s.destroy();
 
   const wrong = await raw(join(sb.dir, 'mcp.sock'));
@@ -153,7 +153,7 @@ test('the hello: ok for sutradhar, refused for others, the old preamble still se
   assert.ok(old.lines[0].result);
   old.send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'log', arguments: {} } });
   await until(() => old.lines.length === 2, 8000, 'log');
-  assert.match(old.lines[1].result.content[0].text, /"session":"legacy#\d+"/);
+  assert.match(old.lines[1].result.content[0].text, /"session":"legacy#[\w.]+"/);
   old.s.destroy();
 
   // No hello within 5 s: the daemon hangs up.
@@ -186,11 +186,11 @@ test('two agents through pranali: their own sessions, the same tools as the node
   assert.match(tabs.result.content[0].text, /No browser is connected/);
   const la = await a.call('log');
   const lb = await b.call('log');
-  assert.match(la.result.content[0].text, /"session":"alpha#\d+"/);
-  assert.match(lb.result.content[0].text, /"session":"beta#\d+"/);
+  assert.match(la.result.content[0].text, /"session":"alpha#[\w.]+"/);
+  assert.match(lb.result.content[0].text, /"session":"beta#[\w.]+"/);
   assert.doesNotMatch(la.result.content[0].text, /beta#/);
   let status = node(['status'], sb.env).stdout;
-  assert.match(status, /alpha#\d+ \(t\)/, 'the MCP client\'s name beside the session'); 
+  assert.match(status, /alpha#[\w.]+ \(t\)/, 'the MCP client\'s name beside the session'); 
   assert.match(status, /beta#/);
 
   // One agent leaving ends its session only.
@@ -212,7 +212,7 @@ test('a daemon restart mid-call: the call gets -32001, the next works, and nobod
   t.after(() => { for (const c of clients) c.proc.kill(); d.proc.kill('SIGKILL'); d2?.kill(); killAll(sb); sb.cleanup(); });
   await Promise.all(clients.map((c) => c.init()));
   const c = clients[0];
-  assert.match((await c.call('log')).result.content[0].text, /"session":"keeper0#\d+"/);
+  assert.match((await c.call('log')).result.content[0].text, /"session":"keeper0#[\w.]+"/);
 
   // Frozen, the daemon has the call but never answers; then it dies (a crash).
   d.proc.kill('SIGSTOP');
@@ -232,7 +232,7 @@ test('a daemon restart mid-call: the call gets -32001, the next works, and nobod
   d2 = startDaemon(sb);
   const again = await c.call('log');
   assert.equal(again.result.isError, undefined);
-  assert.match(again.result.content[0].text, /"session":"keeper0#\d+"/);
+  assert.match(again.result.content[0].text, /"session":"keeper0#[\w.]+"/);
   for (const x of clients.slice(1)) assert.ok((await x.rpc('tools/list', {})).result.tools.some((y) => y.name === 'navigate'));
   assert.deepEqual(daemons(sb), [d2.proc.pid]);
 });

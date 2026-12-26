@@ -135,12 +135,22 @@ fn write_native(out: &mut impl Write, body: &[u8]) -> io::Result<()> {
     out.flush()
 }
 
-/// The `meta` line: which program started us.
-fn meta_line(exe: &str) -> Vec<u8> {
+/// The `meta` line: which program started us, and which run of it (its process and start time).
+fn meta_line(exe: &str, pid: u32, start: &str) -> Vec<u8> {
     let mut m = b"{\"t\":\"meta\",\"exe\":".to_vec();
     json::write_str(&mut m, exe);
+    m.extend_from_slice(format!(",\"pid\":{pid},\"start\":").as_bytes());
+    json::write_str(&mut m, start);
     m.extend_from_slice(b"}\n");
     m
+}
+
+/// A process's start time: field 22 of /proc/PID/stat, counted after the name in brackets (it may hold spaces).
+fn start_time(stat: &str) -> &str {
+    stat.rsplit(") ")
+        .next()
+        .and_then(|s| s.split(' ').nth(19))
+        .unwrap_or("")
 }
 
 /// Daemon → browser, until the socket closes.
@@ -230,11 +240,13 @@ fn main() {
             path.display()
         ))
     });
-    let exe = std::fs::read_link(format!("/proc/{}/exe", std::os::unix::process::parent_id()))
+    let ppid = std::os::unix::process::parent_id();
+    let stat = std::fs::read_to_string(format!("/proc/{ppid}/stat")).unwrap_or_default();
+    let exe = std::fs::read_link(format!("/proc/{ppid}/exe"))
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut w = sock.try_clone().unwrap_or_else(|e| fail(e.to_string()));
-    if w.write_all(&meta_line(&exe)).is_err() {
+    if w.write_all(&meta_line(&exe, ppid, start_time(&stat))).is_err() {
         exit(1);
     }
     let r = sock;
@@ -357,8 +369,11 @@ mod tests {
     #[test]
     fn meta_names_the_browser() {
         assert_eq!(
-            meta_line("/usr/lib/zen \"b\"/zen"),
-            b"{\"t\":\"meta\",\"exe\":\"/usr/lib/zen \\\"b\\\"/zen\"}\n".to_vec()
+            meta_line("/usr/lib/zen \"b\"/zen", 42, "987"),
+            b"{\"t\":\"meta\",\"exe\":\"/usr/lib/zen \\\"b\\\"/zen\",\"pid\":42,\"start\":\"987\"}\n".to_vec()
         );
+        let stat = "42 (a) b) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 987 20 21";
+        assert_eq!(start_time(stat), "987");
+        assert_eq!(start_time(""), "");
     }
 }

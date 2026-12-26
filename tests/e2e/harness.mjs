@@ -52,10 +52,11 @@ export function sandbox() {
     SUTRADHAR_SOCKET: join(dir, 'sutradhar.sock'),
     SUTRADHAR_NOTIFY_CMD: notify,
     SUTRADHAR_NO_OS_INPUT: '1',
+    SUTRADHAR_BROWSER: 'chromium',   // home; a test with another browser says so
     SUTRADHAR_DEBUG: process.env.SUTRADHAR_DEBUG ?? '',
   };
   delete env.SWAYSOCK;
-  return { dir, home, env, notifyLog, setAnswer: (a) => (a ? writeFileSync(join(dir, 'answer'), a + '\n') : rmSync(join(dir, 'answer'), { force: true })), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, home, env, notifyLog, setAnswer: (a) => (a ? writeFileSync(join(dir, 'answer'), a + '\n') : rmSync(join(dir, 'answer'), { force: true })), cleanup: () => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }) };   // a killed browser may still be writing
 }
 
 export function startDaemon(sb) {

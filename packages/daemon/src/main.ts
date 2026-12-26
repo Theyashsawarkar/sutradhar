@@ -20,6 +20,9 @@ const HELP = `sutradhar ${VERSION}: lets AI agents use your real browser (Chrome
   sutradhar resume              let stopped agents carry on (from a terminal)
   sutradhar watch               bring the tab sutradhar is working in to the front
   sutradhar pause | handback    take over (agents wait between steps) / give control back
+                                (pause --toggle: whichever it isn't)
+  sutradhar browser             make sure a browser is connected: opens your default one if none is
+  sutradhar bar                 what it's doing now, as JSON for a status bar (waybar)
   sutradhar record start|stop [--webm]
                                 film sutradhar's tab (pointer and captions included)
   sutradhar log [-n N]          recent actions, newest last
@@ -83,8 +86,11 @@ async function main(argv: string[]) {
       if (!a) { console.log(`daemon: not running (${paths.socket})`); process.exitCode = 1; return; }
       const s = await a.client.status.query();
       console.log(`daemon: running (pid ${s.pid}) on ${s.socket}`);
-      console.log(`browsers: ${s.browsers.length ? '' : 'none connected'}`);
-      for (const b of s.browsers) console.log(`  ${b.id}: ${b.name} ${b.version}, extension ${b.extension}`);
+      // "browsers:" is home alone: scripts (Kīrti) read it as "is the user's browser there?".
+      const line = (b: typeof s.browsers[number]) => console.log(`  ${b.id}: ${b.name} ${b.version}, extension ${b.extension}`);
+      const home = s.browsers.filter((b) => b.id === s.home), others = s.browsers.filter((b) => b.id !== s.home);
+      console.log(`browsers: ${home.length ? '' : 'none connected'}`); home.forEach(line);
+      if (others.length) { console.log('other browsers:'); others.forEach(line); }
       console.log(`agents: ${s.sessions.length ? '' : 'none'}`);
       for (const x of s.sessions) console.log(`  ${x.id}${x.client ? ` (${x.client})` : ''}${x.stopped ? ' (stopped)' : ''}: ${x.browser ?? '-'} tabs ${x.tabs.join(', ') || '-'}`);
       if (s.paused) console.log('paused: you have control (sutradhar handback)');
@@ -109,8 +115,20 @@ async function main(argv: string[]) {
     case 'pause': case 'handback': {
       const a = await admin();
       if (!a) { console.log('daemon not running'); return; }
-      await (a.client as any)[cmd].mutate();
-      console.log(cmd === 'pause' ? 'paused: you have control (sutradhar handback gives it back)' : 'handed back: sutradhar carries on'); a.done(); return;
+      const what = cmd === 'pause' && rest.includes('--toggle') && (await a.client.status.query()).paused ? 'handback' : cmd;
+      await (a.client as any)[what].mutate();
+      console.log(what === 'pause' ? 'paused: you have control (sutradhar handback gives it back)' : 'handed back: sutradhar carries on'); a.done(); return;
+    }
+    case 'browser': {
+      const a = await admin();
+      if (!a) throw new Error('daemon not running (systemctl --user start sutradhar)');
+      console.log(await a.client.browser.mutate()); a.done(); return;
+    }
+    case 'bar': {
+      const { barFile } = await import('./bar.ts');
+      let text = '{"text":"","class":"none","alt":"none","tooltip":""}';
+      try { text = readFileSync(barFile(), 'utf8').trim(); } catch { /* not running: nothing to show */ }
+      console.log(text); return;
     }
     case 'record': {
       const a = await admin();
