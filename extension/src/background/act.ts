@@ -57,6 +57,7 @@ async function gate(ctx: ActContext, step: Step, loc: Located): Promise<StepResu
   const decision = await hub().gate.mutate({
     tab: ctx.tabId, session: ctx.session, url: tab.url ?? '', kind: r.level as 'handoff' | 'approve',
     reason: r.reason ?? '', what: r.what ?? loc.p.what, step: step.do, why: ctx.why,
+    label: typeof loc.target.text === 'string' ? loc.target.text : undefined, frame: loc.frameId,
   });
   if (decision === 'approved') return null;
   const notes: Record<string, string> = {

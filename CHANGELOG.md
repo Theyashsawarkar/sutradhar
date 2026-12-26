@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **A clearer "Your turn" card.** It now lists the steps, numbered, each with a small picture (press, type, log in, pay, CAPTCHA, done), with the one to do now in near-white and the rest dimmed; the button or field to use gets a peach ring and a "Press this" tag on the page, with an arrow from the card, redrawn on scroll, resize and drag (never on a timer). If the card would cover that element, it moves to a free corner first. The card wears Vayu's Spatial look (graphite; yellow waits, peach says look here, green is done). Gated clicks get their steps from the daemon ("Press “Buy Now”", then Done); agents can pass `steps` and a `ref` to ring with the `handoff` tool. Only an element in the top frame is ringed.
+- **Drag the pill and the card out of the way.** The "sutradhar is working here" pill and the "Your turn" card sat fixed at the bottom right, right over the buttons many shops put there (a cart's Buy Now), so the user couldn't press the very button a handoff asked for. Both now move with a real mouse or touch drag (their buttons still click), stay inside the window, and keep the spot the user chose on every tab and page, saved in the extension's storage. No new permission.
+
 ## 0.1.14 (2026-12-15)
 
 - **Leftover tabs go after an update or a browser restart too.** The extension kept which agent owned which tab only in memory, so an update (or a restart) forgot them and the sweep took leftover sutra tabs for the user's. Owners are now saved in the extension's storage and taken back when it starts, for tabs still in the sutra group; a sutra tab with no saved owner counts as a leftover. The sweep on connect then closes what no live session owns. The user's own tabs are never in that group, so they're never touched. No new permission.

@@ -416,11 +416,14 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
     }),
 
   handoff: agentProc.meta({ description: "Hand a step to the user and wait: logging in, a CAPTCHA, a 2FA code, a payment, anything only they should do. They're notified at once, do it in the tab, press Done; you get done / declined / timeout." })
-    .input(z.object({ ...TabArg, task: z.string().describe('What the user should do, short: "Log in to your bank"'), why: z.string().optional(), timeoutMinutes: z.number().optional() }))
+    .input(z.object({ ...TabArg, task: z.string().describe('What the user should do, short: "Log in to your bank"'),
+      steps: z.array(z.string()).optional().describe('The steps, in order, shown numbered with a picture each: ["Press Buy Now", "Log in with your phone number and OTP", "At the address step, press Done here"]'),
+      ref: z.string().optional().describe('Snapshot ref of the element to press or fill: it is ringed on the page, with an arrow from the card'),
+      why: z.string().optional(), timeoutMinutes: z.number().optional() }))
     .mutation(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
       const info = await b.client.tabs.get.query({ tab });
-      const o = await call(s, 'handoff', { tab, task: input.task }, () => openGate({ kind: 'handoff', session: s.id, browserId: b.id, tab, url: info.url, title: input.task, why: input.why },
+      const o = await call(s, 'handoff', { tab, task: input.task }, () => openGate({ kind: 'handoff', session: s.id, browserId: b.id, tab, url: info.url, title: input.task, why: input.why, steps: input.steps, ring: input.ref },
         input.timeoutMinutes ? input.timeoutMinutes * 60000 : undefined));
       const after = await b.client.tabs.get.query({ tab }).catch(() => info);
       return `${o === 'handoff-done' ? 'done' : o === 'handoff-declined' ? 'declined: stop and ask the user' : o}; now at ${after.title} — ${after.url}`;

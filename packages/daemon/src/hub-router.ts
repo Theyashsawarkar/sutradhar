@@ -3,6 +3,7 @@
 
 import { readFileSync, statSync } from 'node:fs';
 import { basename, extname } from 'node:path';
+import { handoffSteps } from './steps.ts';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { Hello } from '../../protocol/src/schemas.ts';
@@ -66,6 +67,7 @@ export const hubRouter = t.router({
   gate: browserProc.input(z.object({
     tab: z.number(), session: z.string(), url: z.string(), kind: z.enum(['handoff', 'approve']),
     reason: z.string(), what: z.string().optional(), step: z.string(), why: z.string().optional(),
+    label: z.string().optional(), frame: z.number().optional(),
   })).mutation(async ({ input, ctx }) => {
     if (input.kind === 'approve') {
       const rule = needsApproval(input.url, 'approve');
@@ -73,7 +75,10 @@ export const hubRouter = t.router({
       if (rule === 'deny') return 'denied' as const;
     }
     const title = input.kind === 'handoff' ? handoffTitle(input.reason, input.step) : `${input.step === 'click' ? 'Click' : input.step} ${input.what ?? ''}`.trim();
-    return openGate({ kind: input.kind, session: input.session, browserId: ctx.conn.browserId!, tab: input.tab, url: input.url, title, what: input.what, reason: input.reason, why: input.why });
+    const steps = input.kind === 'handoff' ? handoffSteps(input.reason, input.step, input.label, input.what) : undefined;
+    // The overlay lives in the top frame, so only a top-frame element can be ringed.
+    return openGate({ kind: input.kind, session: input.session, browserId: ctx.conn.browserId!, tab: input.tab, url: input.url, title, what: input.what, reason: input.reason, why: input.why,
+      steps, ring: input.frame === 0 ? 'step' : undefined });
   }),
 
   /** The user's answer from the overlay card or the extension's panel. */

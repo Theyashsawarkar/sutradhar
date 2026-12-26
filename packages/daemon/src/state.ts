@@ -49,6 +49,10 @@ export interface Gate {
   what?: string;
   reason?: string;
   why?: string;
+  /** What the user does, in order, shown as numbered steps on the card. */
+  steps?: string[];
+  /** What to ring on the page: 'step' (the gated step's element) or a snapshot ref. */
+  ring?: string;
   created: number;
   resolve: (o: Outcome) => void;
 }

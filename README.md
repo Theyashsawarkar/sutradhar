@@ -208,14 +208,19 @@ What happens:
    you: Complete the payment yourself on example.com", with **Show me**,
    **Done** and **I won't**.
 2. The tab comes to the front with a **yellow border** and a **Your turn** card
-   on the page, saying what to do and why.
+   on the page: the steps, numbered, each with a small picture (press, type,
+   log in, pay), and why. The button or field to use gets a **peach ring**
+   with an arrow from the card, and the card moves aside if it would cover it.
+   Drag the card (or the "working here" pill) anywhere: it keeps that spot on
+   every tab.
 3. You do it in the page, then press **Done** (on the card, in the toolbar
    panel or in the notification). The agent gets `handoff-done` and carries on;
    **I won't** tells it to stop and ask you.
 4. A reminder after 5 minutes; after 15 the agent is told you didn't finish.
 
 Agents can also hand you a step themselves with the `handoff` tool (log in,
-solve a CAPTCHA, approve a 2FA prompt).
+solve a CAPTCHA, approve a 2FA prompt), with `steps` for the numbered list and
+`ref` for the element to ring.
 
 **Everything else goes ahead without asking**: send, publish, delete, running
 JavaScript, the real mouse and keyboard. Only the steps above wait for you.

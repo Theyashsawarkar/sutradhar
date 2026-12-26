@@ -6,6 +6,7 @@ import { describe, hasBox, isEditable, isSecretField, isVisible, refFor, roleOf 
 import { locate } from './snapshot.ts';
 import { stepRisk, type Risk, type RiskConfig } from './risk.ts';
 import { state } from './hooks.ts';
+import { noteStepTarget } from './overlay.ts';
 
 const W: any = (window as any).wrappedJSObject ?? window; // page compartment on Firefox
 const cloneInto: any = (globalThis as any).cloneInto ?? ((x: unknown) => x);
@@ -64,6 +65,7 @@ export async function prepare(t: any, kind: string, cfg: RiskConfig, force = fal
       else throw new Error(`${describe(el)} is not visible`);
     }
   }
+  noteStepTarget(el);
   const r = el.getBoundingClientRect();
   const x = atPoint ? t.x : Math.round(r.left + Math.min(r.width / 2, Math.max(1, r.width - 2)));
   const y = atPoint ? t.y : Math.round(r.top + Math.min(r.height / 2, Math.max(1, r.height - 2)));
