@@ -61,6 +61,13 @@ try {
       times.push(performance.now() - t);
     }
     console.log(`slowest ${Math.max(...times).toFixed(0)} ms, daemon ${rss(pid).toFixed(0)} MB`);
+    // Once (2026-12-27) most clicks took 5 s, with an idle processor, and never again in 100 runs: say where the time goes.
+    if (Math.max(...times) > 2000) {
+      const T = async (f) => { const t = performance.now(); await f(); return Math.round(performance.now() - t); };
+      const step = (s) => T(() => c.act.mutate({ steps: [s] }).catch(() => {}));
+      console.log('each', times.map(Math.round).join(' '));
+      for (let i = 0; i < 4; i++) console.log('snapshot', await T(() => c.snapshot.query({})), 'eval', await T(() => c.eval_js.mutate({ why: 'bench', code: 'document.hidden' }).catch(() => {})), 'hover', await step({ do: 'hover', text: 'Add one' }), 'scroll', await step({ do: 'scroll', dy: 10 }), 'click', await step({ do: 'click', text: 'Add one' }));
+    }
     result = median(times.slice(10));
   } else if (what === 'screenshot') {
     const { client: c } = await withBrowser();
