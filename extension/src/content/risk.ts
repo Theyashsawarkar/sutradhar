@@ -22,7 +22,7 @@ export const DEFAULT_RISK: RiskConfig = {
     'bankofbaroda.in', 'yesbank.in', 'idfcfirstbank.com', 'indusind.com', 'recaptcha.net', 'hcaptcha.com',
     'challenges.cloudflare.com', 'arkoselabs.com', 'funcaptcha.com',
   ],
-  handoffWords: String.raw`\b(pay(?![ -]?(slip|stub|day|roll|check|cheque|gap|rise|scale|attention)s?\b)( now| securely)?|buy( now)?|place (your )?order|complete (purchase|order|payment)|confirm (payment|purchase|order|and pay)|proceed to pay(ment)?|make payment|purchase|checkout|transfer( money| funds)?|send money|withdraw|donate|subscribe( now)?|start (free )?trial|upgrade( now)?|delete (my |your )?account|close (my |your )?account|deactivate account|i'?m not a robot|verify you are human)\b`,
+  handoffWords: String.raw`\b(pay(?![ -]?(slip|stub|roll|rise)s?\b)( now| securely)?|buy( now)?|place (your )?order|complete (purchase|order|payment)|confirm (payment|purchase|order|and pay)|proceed to pay(ment)?|make payment|purchase|checkout|transfer( money| funds)?|send money|withdraw|donate|subscribe( now)?|start (free )?trial|upgrade( now)?|delete (my |your )?account|close (my |your )?account|deactivate account|i'?m not a robot|verify you are human)\b`,
   approveWords: String.raw`\b(send|publish|post|tweet|reply( all)?|comment|delete|remove|discard|archive|merge|deploy|submit (application|review)|apply( now)?|accept|agree|sign up|register|unsubscribe|book( now)?|reserve|confirm|share|invite|cancel (order|subscription|booking))\b`,
 };
 
@@ -130,14 +130,13 @@ function pressedThings(el: Element): { target: Element; how: How }[] {
 
 /**
  * Does this name say what `words` say? A real control: anywhere in it. A link as well, when it isn't a whole teaser. Something built to be clicked may be a whole
- * card of text: only when it's short, or begins so ("Pay ₹1,447 with UPI, card or net banking"). Mere text: only when it
+ * card of text: only when it's short, or begins or ends so ("Pay ₹1,447 with UPI, card or net banking"). Mere text: only when it
  * says nothing else ("Pay now", "Pay ₹1,447"), for "Buy milk" is a thing on a list.
  */
 export function saysSo(name: string, how: How, words: string): boolean {
   const n = name.replace(/\s+/g, ' ').trim().toLowerCase(), first = "^[^\\p{L}]*";
   if (how === 'control') return new RegExp(words, 'iu').test(n.slice(0, 120));
-  if (how === 'link') return new RegExp(n.length <= 60 ? words : first + words, 'iu').test(n);
-  if (how === 'clickable') return new RegExp(n.length <= 40 ? words : first + words, 'iu').test(n);
+  if (how !== 'text') return new RegExp(n.length <= (how === 'link' ? 60 : 40) ? words : `${first}(?:${words})|(?:${words})[^\\p{L}]*$`, 'iu').test(n);
   return new RegExp(`${first}(?:${words})[^\\p{L}]*$`, 'iu').test(n);
 }
 

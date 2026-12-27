@@ -383,6 +383,7 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     for (const words of ['first part', 'last part', 'The menu']) assert.match(text, new RegExp(words));
     assert.match(await snap(), /Last part/); assert.match(await c.find.query({ query: 'Far away' }), /Far away/);
     assert.doesNotMatch(await act([{ do: 'click', text: 'Far away' }]), /FAILED/);
+    assert.match(await act([{ do: 'click', selector: '#wrapped' }]), /#wrapped/, 'a link over two lines');
     assert.match(await c.navigate.mutate({ url: 'http://127.0.0.1:39999/' }), /^couldn't load/);
     await assert.rejects(c.wait_for.query({}), /say what to wait for/);
     await c.navigate.mutate({ url: site.url + '/' });

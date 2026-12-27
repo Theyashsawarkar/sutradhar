@@ -73,8 +73,14 @@ export async function prepare(t: any, kind: string, cfg: RiskConfig, force = fal
   }
   noteStepTarget(el);
   const r = el.getBoundingClientRect();
-  const x = atPoint ? t.x : Math.round(r.left + Math.min(r.width / 2, Math.max(1, r.width - 2)));
-  const y = atPoint ? t.y : Math.round(r.top + Math.min(r.height / 2, Math.max(1, r.height - 2)));
+  let x = atPoint ? t.x : Math.round(r.left + Math.min(r.width / 2, Math.max(1, r.width - 2)));
+  let y = atPoint ? t.y : Math.round(r.top + Math.min(r.height / 2, Math.max(1, r.height - 2)));
+  // The middle of a link that wraps over two lines is often neither line: then the middle of the first line that is it.
+  const hits = (px: number, py: number) => { const h = deepHit(px, py); return !!h && (h === el || el.contains(h) || isShadowRelated(h, el)); };
+  if (!atPoint && !hits(x, y)) for (const line of Array.from(el.getClientRects())) {
+    const px = Math.round(line.left + line.width / 2), py = Math.round(line.top + line.height / 2);
+    if (line.width > 0 && line.height > 0 && hits(px, py)) { x = px; y = py; break; }
+  }
   const coverOf = (px: number, py: number) => {
     const hit = deepHit(px, py);
     if (hit && hit !== el && !el.contains(hit) && !hit.contains(el) && !(el as HTMLInputElement).labels?.length) {
@@ -156,7 +162,7 @@ export function synthHover(el: Element, x: number, y: number) {
 /** What a synthetic click on `el` at that point presses: the innermost thing under it that belongs to `el`. */
 export function pressedBy(el: Element, x: number, y: number): Element {
   const hit = deepHit(x, y);
-  return hit && (el.contains(hit) || hit.contains(el)) ? hit : el;
+  return hit && el.contains(hit) ? hit : el;
 }
 
 /** `may` throws when what's about to be pressed is the user's to press: asked before each press, as the first may change the page. */
