@@ -66,6 +66,9 @@ export function needsApproval(url: string, what: keyof SiteRule): Rule {
   return siteRule(url, what, loadConfig().approve.enabled ? 'ask' : 'allow');
 }
 
+/** Is there any site where an agent's own script needs asking, or is off? */
+export const scriptsLimited = () => loadConfig().approve.enabled || Object.values(loadConfig().sites).some((r) => r.eval && r.eval !== 'allow');
+
 /** The rule for `what` on the site of `url` (longest matching host wins). */
 export function siteRule(url: string, what: keyof SiteRule, fallback: Rule): Rule {
   let host = '';

@@ -60,7 +60,7 @@ export function createMcpServer(client: (clientName?: string) => Promise<AgentAp
   const byName = new Map(list.map((x) => [x.name, x]));
   const server = new Server({ name: 'sutradhar', version: process.env.SUTRADHAR_VERSION ?? '0.1.0' }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: list.map((x) => x.tool) }));
-  server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  server.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
     const entry = byName.get(req.params.name);
     if (!entry) return { isError: true, content: [{ type: 'text', text: `unknown tool ${req.params.name}` }] };
     // A JSON-RPC error, not a tool result: pranali and agents can tell it never ran.
@@ -69,7 +69,7 @@ export function createMcpServer(client: (clientName?: string) => Promise<AgentAp
       const c: any = await client(server.getClientVersion()?.name);
       const fn = c[req.params.name];
       const args = req.params.arguments ?? {};
-      const result = entry.proc._def.type === 'query' ? await fn.query(args) : await fn.mutate(args);
+      const result = entry.proc._def.type === 'query' ? await fn.query(args, { signal }) : await fn.mutate(args, { signal });
       return format(result, !!entry.proc._def.meta?.untrusted);
     } catch (e) {
       return { isError: true, content: [{ type: 'text', text: (e as Error).message }] };

@@ -2,6 +2,7 @@
 // (same name, same zod input, `description` from its meta).
 
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, isAbsolute, join, resolve } from 'node:path';
@@ -9,7 +10,7 @@ import { promisify } from 'node:util';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { Step } from '../../protocol/src/schemas.ts';
-import { needsApproval } from './config.ts';
+import { needsApproval, scriptsLimited } from './config.ts';
 import { barChanged, noteCall } from './bar.ts';
 import { openGate } from './gates.ts';
 import { MIME, osAct } from './hub-router.ts';
@@ -19,7 +20,7 @@ import { runOfTab } from './tabs.ts';
 import { frame, recorder, startRecording, stopRecording } from './record.ts';
 import { addNote, formatNotes, readNotes, siteKey, writeNotes } from './notes.ts';
 import { paths } from './paths.ts';
-import { outside, proceed, until } from './scope.ts';
+import { ended, outside, proceed, until } from './scope.ts';
 import { D, log, readLog, type BrowserConn, type Session } from './state.ts';
 import { agentProc, t, type Ctx } from './trpc.ts';
 
@@ -146,7 +147,9 @@ export function actLimit(steps: { do: string; ms?: number; timeout?: number; val
 
 /** Runs `fn` with an AbortSignal that Stop can fire, within a time limit (0: none), and logs the call. */
 async function call<T>(s: Session, tool: string, detail: Record<string, unknown>, fn: (signal: AbortSignal) => Promise<T>, limit = LIMIT_MS): Promise<T> {
-  const ac = new AbortController();
+  const ac = new AbortController(), cancelled = ended();   // the agent took it back (Esc)
+  cancelled?.addEventListener('abort', () => ac.abort(), { once: true });
+  if (cancelled?.aborted) ac.abort();
   s.calls.add(ac);
   noteCall(s, tool, detail); barChanged();
   const started = Date.now(), held = heldMs(s);
@@ -174,7 +177,7 @@ async function call<T>(s: Session, tool: string, detail: Record<string, unknown>
   } catch (e) {
     log({ session: s.id, tool, ...detail, ok: false, error: (e as Error).message, ms: Date.now() - started });
     if (late) throw new TRPCError({ code: 'TIMEOUT', message: (e as Error).message });
-    if (ac.signal.aborted) throw new TRPCError({ code: 'CLIENT_CLOSED_REQUEST', message: 'stopped by the user' });
+    if (ac.signal.aborted) throw new TRPCError({ code: 'CLIENT_CLOSED_REQUEST', message: cancelled?.aborted ? 'cancelled' : 'stopped by the user' });
     throw e;
   } finally { clearTimeout(timer); s.calls.delete(ac); s.lastUsed = Date.now(); barChanged(); }
 }
@@ -224,6 +227,9 @@ export function olderThan(v: string, than: string) {
   for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
   return false;
 }
+
+/** For a card: all of it when that's readable, and never cut without saying so. */
+const short = (t: string) => (t.length > 4000 ? `${t.slice(0, 4000)}\n… and ${t.length - 4000} more characters, not shown` : t);
 
 const tabLine = (x: any, s: Session) => `${x.id}${x.active ? '*' : ''}  ${x.agent === s.id ? `[yours${x.group ? ' · ' + x.group : ''}] ` : x.agent ? `[${x.agent}] ` : ''}${x.title || '(untitled)'} — ${x.url}`;
 
@@ -396,8 +402,8 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
     .mutation(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
       const info = await b.client.tabs.get.query({ tab });
-      await approve(s, b, tab, 'Run JavaScript in this page', input.code.slice(0, 300), input.why, 'eval');
-      const r = await call(s, 'eval_js', { tab, code: input.code.slice(0, 200) }, () => b.client.page.eval.mutate({ tab, code: input.code }));
+      await approve(s, b, tab, 'Run JavaScript in this page', short(input.code), input.why, 'eval');
+      const r = await call(s, 'eval_js', { tab, code: input.code.slice(0, 200), ...(input.code.length > 200 ? { chars: input.code.length, sha256: createHash('sha256').update(input.code).digest('hex') } : {}) }, () => b.client.page.eval.mutate({ tab, code: input.code }));
       return JSON.stringify(r.value, null, 2) ?? 'undefined';
     }),
 
@@ -424,7 +430,17 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
     .mutation(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
       if (input.action === 'add' && !input.rule) throw new TRPCError({ code: 'BAD_REQUEST', message: 'add needs a rule' });
-      const list = await call(s, 'network_rules', { tab, action: input.action }, () => b.client.page.netRules.mutate({ tab, add: input.action === 'add' ? [input.rule!] : undefined, clear: input.action === 'clear' }));
+      // A made-up answer can be a script, and then runs as the page's own: the site's rule for eval_js holds for it, and
+      // where such rules exist at all it stays on the site it was allowed for.
+      let on: string | undefined;
+      if (input.action === 'add' && input.rule!.type !== 'block') {
+        await approve(s, b, tab, 'Answer this site\'s requests with something else', `${input.rule!.type} ${input.rule!.match}: ${short(input.rule!.to ?? input.rule!.body ?? '')}`, undefined, 'eval');
+        if (scriptsLimited()) {
+          on = new URL((await b.client.tabs.get.query({ tab })).url).hostname;
+          if (!on || olderThan(b.hello.extension, '0.1.15')) throw fail('PRECONDITION_FAILED', on ? 'the browser extension is too old for this where scripts are limited; update it' : 'open the site first');
+        }
+      }
+      const list = await call(s, 'network_rules', { tab, action: input.action }, () => b.client.page.netRules.mutate({ tab, add: input.action === 'add' ? [{ ...input.rule!, on }] : undefined, clear: input.action === 'clear' }));
       return list.length ? list.map((r: any) => `${r.id}. ${r.type} ${r.match}${r.to ? ' → ' + r.to : ''}${r.body !== undefined ? ` (body ${r.body.length} chars)` : ''} · ${r.hits} hit(s)`).join('\n') : 'no rules';
     }),
 

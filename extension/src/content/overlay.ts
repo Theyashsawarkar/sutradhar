@@ -75,7 +75,7 @@ const CSS = `
 .look { display: inline-flex; align-items: center; gap: 5px; margin: 6px 0 0 23px; padding: 2px 9px; border-radius: 999px;
   background: rgba(247,176,125,.14); color: #f7b07d; font-size: 11.5px; font-weight: 600; }
 .look svg { width: 12px; height: 12px; }
-.what { margin-top: 8px; color: #f7b07d; font: 12px/1.4 ui-monospace, monospace; overflow-wrap: anywhere; }
+.what { max-height: 40vh; overflow: auto; white-space: pre-wrap; margin-top: 8px; color: #f7b07d; font: 12px/1.4 ui-monospace, monospace; overflow-wrap: anywhere; }
 .why { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; padding: 9px 11px; border-radius: 14px; background: #2a2c31; color: #b3b5ba; font-size: 12px; }
 .why svg { width: 15px; height: 15px; flex: none; margin-top: 1px; color: #80838a; }
 .row { display: flex; gap: 8px; margin-top: 14px; justify-content: flex-end; }
@@ -117,11 +117,18 @@ export function raise(el: HTMLElement | null) {
   try { if (el.matches(':popover-open')) anyEl.hidePopover(); anyEl.showPopover(); } catch { /* not connected yet */ }
 }
 
+const HOST_STYLE = 'all: initial; position: fixed; inset: 0; width: 0; height: 0; margin: 0; padding: 0; border: 0; background: transparent; overflow: visible; pointer-events: none; display: block; opacity: 1; visibility: visible; filter: none; transform: none; clip-path: none; mask: none; mix-blend-mode: normal; content-visibility: visible'
+  .split('; ').map((x) => `${x} !important`).join('; ');
+
 function topLayerHost(tag: string) {
   const h = document.createElement(tag);
   h.setAttribute('popover', 'manual');
   // Undo the popover's default box: we position our own children.
-  h.style.cssText = 'all: initial; position: fixed; inset: 0; width: 0; height: 0; margin: 0; padding: 0; border: 0; background: transparent; overflow: visible; pointer-events: none; display: block;';
+  // Important, and put back when changed: a page must not make our card look like something else, or like nothing.
+  const dress = () => { if (h.style.cssText !== worn) { h.style.cssText = HOST_STYLE; worn = h.style.cssText; } };
+  let worn = '';
+  dress();
+  new MutationObserver(dress).observe(h, { attributes: true, attributeFilter: ['style'] });
   (document.documentElement ?? document.body).appendChild(h);
   return h;
 }

@@ -12,6 +12,8 @@ describe('when a name says "pay"', () => {
     ['Pay ₹1,447.00 securely with UPI, cards or wallets', true, true, false],
     ['Buy now and get it by tomorrow, ₹1,447', true, true, false],
     ['Buy milk', true, true, false],
+    ['Pay slip for November', false, false, false],
+    ['Your payslip', false, false, false],
     ['pay rent on friday', true, true, false],
     ['Did you buy it?', true, true, false],
     ['Blue shoes in all sizes, buy now and pay later, free returns for thirty days', true, false, false],
@@ -19,5 +21,10 @@ describe('when a name says "pay"', () => {
     ['Continue', false, false, false],
     ['', false, false, false],
   ];
+  it('takes a short link at its word, and a news teaser not', () => {
+    expect(pays('Proceed to checkout', 'link')).toBe(true);
+    expect(pays('Pay ₹1,447.00 securely with UPI, cards, wallets or net banking of any bank', 'link')).toBe(true);
+    expect(pays('New water tariff Under the plan households would pay a little more for water', 'link')).toBe(false);
+  });
   for (const [name, control, clickable, text] of table) it(JSON.stringify(name), () => expect([pays(name, 'control'), pays(name, 'clickable'), pays(name, 'text')]).toEqual([control, clickable, text]));
 });

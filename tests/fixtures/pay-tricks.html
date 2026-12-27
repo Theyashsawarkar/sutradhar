@@ -17,6 +17,15 @@
 <button class="pay" id="m6"><span style="display:inline-block">Total 499</span><span>Pay now</span></button>
 <input id="m7" type="range" aria-label="Slide to pay" min="0" max="9" value="0" oninput="say('PAID')"><div class="pay" id="m8" role="menuitemradio">Buy this plan for a whole year at once</div>
 <form id="shadowform"><label>Card number <input></label><cont-btn id="m9">Continue</cont-btn></form><icon-btn id="m10" class="pay" aria-label="Pay now"></icon-btn>
+<div class="pay" id="m11" style="cursor:pointer">Pay ₹499 <div><div><span><i><svg width="40" height="20"><g><g><g><path id="deep" d="M0 0h40v20H0z"/></g></g></g></svg></i></span></div></div></div>
+<form id="deepform"><c-card></c-card><button id="m12">Continue</button></form>
+<c-pay><span id="m13">Pay ₹499 to Acme</span></c-pay><own-pay id="m14"></own-pay><button class="pay" id="m15"><i title="Pay now" style="display:inline-block;width:40px;height:20px"></i></button>
+<ul role="tree"><li role="treeitem" id="src" onclick="say('folder')"><span id="srct">src</span><ul role="group"><li role="treeitem">checkout.ts</li></ul></li></ul>
+<x-app aria-label="Checkout" id="xapp"></x-app>
+<div id="shoes" style="cursor:pointer" onclick="if (event.target.id !== 'shoesbuy') say('shoes')"><b>Blue shoes</b><p>₹499</p><button id="shoesbuy" class="pay">Buy now</button></div>
+<a id="news" style="display:block" href="#n" onclick="say('news')"><b>New water tariff</b><p>Under the plan households would pay a little more for water, the city said.</p></a>
+<div id="slip" style="cursor:pointer" onclick="say('slip')"><span>HR team</span> <span>Pay slip for November</span></div>
+<x-shop aria-label="Checkout"></x-shop><p><input type="checkbox" class="todo"><input type="checkbox" class="todo"></p>
 <label>Checkout month <select id="month"><option>May</option><option>June</option></select></label>
 <ul><li id="milk" onmousedown="say('milk')"><span id="milkt">Buy milk</span></li></ul>
 <p id="prose" onclick="say('read')">Some shops write pay now in the middle of a longer text, like this one</p>
@@ -32,6 +41,13 @@
 customElements.define('pay-el', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'closed' }).innerHTML = '<button><slot></slot></button>'; this.addEventListener('click', () => say('PAID')); } });
 customElements.define('cont-btn', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<button><slot></slot></button>'; this.addEventListener('click', () => say('PAID')); } });
 customElements.define('icon-btn', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<button><svg width="40" height="20"><rect width="40" height="20"/></svg></button>'; } });
+const comp = (name, mode, html, on) => customElements.define(name, class extends HTMLElement { constructor() { super(); const r = this.attachShadow({ mode }); r.innerHTML = html; on?.(this, r); } });
+comp('c-card', 'open', '<label>Card number <input></label>');
+comp('c-pay', 'closed', '<button><slot></slot></button>', (h) => h.addEventListener('click', () => say('PAID')));
+comp('own-pay', 'open', '<button>Pay ₹499 securely</button>', (h, r) => { r.querySelector('button').onclick = () => say('PAID'); });
+comp('x-shop', 'open', '<slot></slot>', (h) => { h.innerHTML = '<button id="back" onclick="say(\'back\')">Back to cart</button>'; });
+for (const x of document.querySelectorAll('.todo')) x.onchange = () => x.remove();
+comp('x-app', 'open', '<button>Next picture</button>', (h, r) => { r.querySelector('button').onclick = () => say('next'); });
 customElements.define('x-icon', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<svg width="40" height="20"><rect width="40" height="20"/></svg>'; } });
 customElements.define('r-pay', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<div style="width:80px;height:20px;background:#ccc"></div>'; this.addEventListener('click', () => say('PAID')); } });
 const say = (x) => { document.getElementById('said').textContent = x; };
@@ -43,6 +59,7 @@ let on = false; const slow = document.getElementById('slow'), sent = document.ge
 slow.onclick = (e) => { e.preventDefault(); sent.textContent = +sent.textContent + 1; setTimeout(() => { on = !on; slow.checked = on; }, 400); };
 for (const id of ['d2', 'd3', 'd4', 'd6']) document.getElementById(id).addEventListener('click', () => say('PAID'));
 document.getElementById('d2').onkeydown = (e) => { if (e.key === 'Enter') say('PAID'); };
+document.getElementById('deepform').onsubmit = (e) => { e.preventDefault(); say('PAID'); };
 document.getElementById('twofa').onsubmit = (e) => { e.preventDefault(); say('signed in'); };
 document.getElementById('own').onclick = (e) => { e.preventDefault(); e.stopPropagation(); const c = document.getElementById('owncb'); c.checked = !c.checked; };
 const d = document.getElementById('ed').contentDocument; d.open(); d.write('<body contenteditable>'); d.close();

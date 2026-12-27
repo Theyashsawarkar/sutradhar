@@ -41,6 +41,15 @@ export function startRecording(b: BrowserConn, tab: number, format: 'gif' | 'web
   return rec;
 }
 
+/** Ends one nobody will ask for any more (its tab, or the daemon, is gone), and what it kept. */
+export function dropRecording() {
+  const rec = recorder.current;
+  if (!rec) return;
+  clearInterval(rec.timer);
+  recorder.current = null;
+  rmSync(rec.dir, { recursive: true, force: true });
+}
+
 export async function stopRecording(out?: string) {
   const rec = recorder.current;
   if (!rec) throw new Error('not recording');

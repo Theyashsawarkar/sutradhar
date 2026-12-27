@@ -12,6 +12,10 @@
 - **A pay button needn't be a `<button>`.** A "Pay now" made from a div, a span, an image or a link without address was pressed like any text, in every version so far. Now a real control counts when its name or what it shows says so, something built to be clicked when it's short or begins so, and mere text when it says nothing else ("Buy milk" on a list stays a thing on a list). Buttons of web components, whose text sits in a slot, have their names back, for agents too.
 - **Embedded pages are told apart for sure** (each is handed a token), also when they look the same, have no address, or are scaled.
 - Real mouse and keyboard only ever use the display sway itself runs on, never the first one found.
+- **Taking a call back works**: Esc in the agent now ends the call and takes its card away. Before, a cancelled hand-over kept asking for 15 minutes.
+- **A tab you open yourself from an agent's tab is yours** (Ctrl+T, a link in a new tab): in Chrome it could count as the agent's and close with it.
+- **Where you turned scripts off (`eval = "deny"`), a made-up answer is off too**: `network_rules` could hand a page a script of the agent's. Long code in an approval is shown whole, or says how much isn't.
+- A page can no longer restyle sutradhar's card.
 - **Small things**: the "working here" pill steps aside for a button an agent has to press; `check` in Zen says "checked" only when it is; Zen types into about:blank editor frames; two acts sent at once to one tab take turns.
 - **Stop also stops what was still waiting.** A step held by Pause, or waiting for its browser, went ahead after you pressed Stop. The panel's Resume shows as long as Stop holds. Ctrl+C on `sutradhar call` ends what it was doing.
 - **`once` means once**, also when the click takes the page away: Firefox and Zen report that like a page that never heard the click, and it was sent again.

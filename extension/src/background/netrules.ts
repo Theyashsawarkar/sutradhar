@@ -8,7 +8,9 @@ import { ext, isGecko, S } from './state.ts';
 
 declare const chrome: any;
 
-export interface NetRule { id: number; match: string; type: 'block' | 'redirect' | 'mock'; to?: string; body?: string; status?: number; contentType?: string; hits: number }
+export interface NetRule { id: number; match: string; type: 'block' | 'redirect' | 'mock'; to?: string; body?: string; status?: number; contentType?: string; hits: number;
+  /** Only for pages of this host (set where the user limits scripts on some site). */
+  on?: string }
 
 export const rules = new Map<number, NetRule[]>();
 let nextId = 1;
@@ -19,10 +21,14 @@ function matches(rule: NetRule, url: string) {
   return url.includes(rule.match);
 }
 
-function ruleFor(tabId: number, url: string) {
+const hostOf = (url?: string) => { try { return new URL(url ?? '').hostname; } catch { return ''; } };
+/** `page`: the document that asks, or the one being loaded. Not known: not allowed. */
+const allowed = (r: NetRule, page?: string) => r.on === undefined || r.on === hostOf(page);
+
+function ruleFor(tabId: number, url: string, page?: string) {
   const list = rules.get(tabId);
   if (!list?.length || !S.agentTabs.has(tabId)) return undefined;
-  const r = list.find((x) => matches(x, url));
+  const r = list.find((x) => matches(x, url) && allowed(x, page));
   if (r) r.hits++;
   return r;
 }
@@ -40,8 +46,9 @@ export async function setRules(tabId: number, add: Omit<NetRule, 'id' | 'hits'>[
 const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 
 if (isGecko) {
+  const pageOf = (d: any) => (/_frame$/.test(d.type) ? d.url : d.documentUrl);
   ext.webRequest.onBeforeRequest.addListener((d: any) => {
-    const r = ruleFor(d.tabId, d.url);
+    const r = ruleFor(d.tabId, d.url, pageOf(d));
     if (!r) return {};
     if (r.type === 'block') return { cancel: true };
     if (r.type === 'redirect' && r.to) return { redirectUrl: r.to };
@@ -53,7 +60,7 @@ if (isGecko) {
   }, { urls: ['<all_urls>'] }, ['blocking']);
   ext.webRequest.onHeadersReceived.addListener((d: any) => {
     const list = rules.get(d.tabId);
-    const r = list?.find((x) => x.type === 'mock' && matches(x, d.url));
+    const r = list?.find((x) => x.type === 'mock' && matches(x, d.url) && allowed(x, pageOf(d)));
     if (!r || !S.agentTabs.has(d.tabId)) return {};
     const headers = (d.responseHeaders ?? []).filter((h: any) => !/^(content-type|content-length|content-encoding)$/i.test(h.name));
     headers.push({ name: 'Content-Type', value: r.contentType ?? 'application/json' });
@@ -63,7 +70,7 @@ if (isGecko) {
   chrome.debugger.onEvent.addListener((src: { tabId?: number }, method: string, p: any) => {
     if (method !== 'Fetch.requestPaused' || !src.tabId) return;
     const tabId = src.tabId;
-    const r = ruleFor(tabId, p.request.url);
+    const r = ruleFor(tabId, p.request.url, p.resourceType === 'Document' ? p.request.url : p.request.headers?.Referer ?? p.request.headers?.referer);
     const go = (m: string, params: object) => chrome.debugger.sendCommand({ tabId }, m, { requestId: p.requestId, ...params }).catch(() => {});
     if (!r) return go('Fetch.continueRequest', {});
     if (r.type === 'block') return go('Fetch.failRequest', { errorReason: 'BlockedByClient' });

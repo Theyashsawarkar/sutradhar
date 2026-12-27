@@ -1,10 +1,13 @@
 <!doctype html><html><head><meta charset="utf-8"><title>Things that move</title></head><body>
 <form id="search"><input id="q" placeholder="Search"></form><p id="found">nothing</p>
+<div id="coupbox"><input id="coup"></div><form id="payform"><button>Pay now</button></form>
 <div id="draft" contenteditable="true"><p>one <b>bold</b></p><p>two</p></div><input id="thief">
 <script>
 const form = document.getElementById('search');
 form.onsubmit = (e) => { e.preventDefault(); document.getElementById('found').textContent = 'found ' + document.getElementById('q').value; };
 // at the first letter the box is swapped for the real one, as many sites do
 document.getElementById('q').addEventListener('input', (e) => { const now = document.createElement('input'); now.id = 'q'; now.value = e.target.value; e.target.replaceWith(now); now.focus(); now.setSelectionRange(9, 9); }, { once: true });
+document.getElementById('payform').onsubmit = (e) => { e.preventDefault(); document.getElementById('found').textContent = 'PAID'; };
+document.getElementById('coup').addEventListener('input', (e) => { const now = document.createElement('input'); now.value = e.target.value; document.getElementById('coupbox').remove(); document.getElementById('payform').prepend(now); now.focus(); }, { once: true });
 let n = 0; document.getElementById('draft').addEventListener('input', () => { if (++n === 2) document.getElementById('thief').focus(); });
 </script></body></html>

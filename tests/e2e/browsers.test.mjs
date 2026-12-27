@@ -365,3 +365,13 @@ test('the "working here" glow goes also when a navigation is cut short', async (
   zen.st.hang = true; await assert.rejects(a.c.navigate.mutate({ tab, url: 'https://b.example/' }), /no answer/);
   await until(() => zen.st.glow === false, 2000, 'the glow to go');
 });
+
+test('a call its agent takes back (Esc) ends, and its card with it', async (t) => {
+  const { sb } = await setup(t);
+  await browser(sb); const a = await agent(sb), tab = await a.open('https://a.example/'), stop = new AbortController();
+  const asked = a.c.handoff.mutate({ tab, task: 'Log in' }, { signal: stop.signal }).then(() => 'answered', (e) => e.message);
+  await until(() => bar(sb) === 'waiting', 3000, 'the card');
+  stop.abort(); assert.match(await asked, /cancel/i);
+  await until(() => bar(sb) !== 'waiting', 2000, 'the card to go');
+  await a.click(tab);   // the session goes on
+});

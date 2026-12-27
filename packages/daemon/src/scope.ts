@@ -10,9 +10,11 @@ interface Scope { conn: Conn; stops: number; signal?: AbortSignal }
 const scope = new AsyncLocalStorage<Scope | undefined>();
 
 /** Runs `fn` as part of a call that came in on `conn`. */
-export const within = <T>(conn: Conn, fn: () => T): T => scope.run({ conn, stops: D.stops }, fn);
+export const within = <T>(conn: Conn, fn: () => T, signal?: AbortSignal): T => scope.run({ conn, stops: D.stops, signal }, fn);
+/** What ends the current call from outside (its caller cancelled it). */
+export const ended = () => scope.getStore()?.signal;
 /** Runs `fn` as a part of the current call that `signal` ends. */
-export const until = <T>(signal: AbortSignal, fn: () => T): T => { const s = scope.getStore(); return s ? scope.run({ ...s, signal }, fn) : fn(); };
+export const until = <T>(signal: AbortSignal, fn: () => T): T => { const s = scope.getStore(); return s ? scope.run({ ...s, signal: s.signal ? AbortSignal.any([s.signal, signal]) : signal }, fn) : fn(); };
 /** Runs `fn` for the daemon itself: tidying up goes on after the call that caused it. */
 export const outside = <T>(fn: () => T): T => scope.run(undefined, fn);
 

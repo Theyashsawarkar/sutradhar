@@ -231,7 +231,7 @@ export const browserRouter = t.router({
         if (input.clear) n.list = [];
         return out;
       }),
-    netRules: p.input(z.object({ tab: z.number(), add: z.array(z.object({ match: z.string(), type: z.enum(['block', 'redirect', 'mock']), to: z.string().optional(), body: z.string().optional(), status: z.number().optional(), contentType: z.string().optional() })).optional(), clear: z.boolean().optional() }))
+    netRules: p.input(z.object({ tab: z.number(), add: z.array(z.object({ match: z.string(), type: z.enum(['block', 'redirect', 'mock']), to: z.string().optional(), body: z.string().optional(), status: z.number().optional(), contentType: z.string().optional(), on: z.string().optional() })).optional(), clear: z.boolean().optional() }))
       .mutation(async ({ input }) => {
         if (input.clear) return setRules(input.tab, null);
         if (input.add) return setRules(input.tab, input.add);
@@ -336,6 +336,7 @@ export const browserRouter = t.router({
         const next = input.paused ? { mode: 'paused' as const, session: (st as any).session ?? '' } : { mode: 'acting' as const, session: (st as any).session ?? '' };
         S.overlays.set(tab, next);
         await content(tab, 0, 'overlay', next).catch(() => {});
+        if (!input.paused) await showActing(tab, next.session, false);   // it goes out unless the work goes on
       }
       return true;
     }),

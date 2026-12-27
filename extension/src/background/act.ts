@@ -105,14 +105,14 @@ const unseen = () => new Error("can't see what is there in the embedded page, so
 // Every click and every key passes here right before it goes out, whatever step it came from: what it would really
 // reach is judged, not what the step named. A step may name one thing and press another (a label, a covered button, a
 // frame, a field whose Enter submits the form), and the page may have changed since it was found.
-interface Judged { frameId: number; what: string; risk: Prepared['risk'] }
+interface Judged { frameId: number; what: string; risk: Prepared['risk']; /** The rich editor it is, if one. */ editor?: string }
 type Reach = { point: { x: number; y: number } } | { frameId: number; target: any; px?: number; py?: number } | { focus: true };
 
 async function judge(ctx: ActContext, at: Reach, keys?: KeyKind[], frameId = 0): Promise<Judged> {
   const here = 'point' in at ? at.point : 'target' in at ? { target: at.target, px: at.px, py: at.py } : {};
   if ('target' in at) frameId = at.frameId;
-  const r = await content<{ frame?: Slot; what: string; risk: Judged['risk'] }>(ctx.tabId, frameId, 'judge', { ...here, keys });
-  if (!r.frame) return { frameId, what: r.what, risk: r.risk };
+  const r = await content<{ frame?: Slot; what: string; risk: Judged['risk']; editor?: string }>(ctx.tabId, frameId, 'judge', { ...here, keys });
+  if (!r.frame) return { frameId, what: r.what, risk: r.risk, editor: r.editor };
   if ('point' in at && !r.frame.off) throw unseen();
   const found: Judged[] = [];
   for (const f of await framesAt(ctx.tabId, frameId, r.frame)) {
@@ -221,7 +221,7 @@ async function gate(ctx: ActContext, step: Step, loc: Located): Promise<StepResu
     tab: ctx.tabId, session: ctx.session, url: tab.url ?? '', kind: r.level as 'handoff' | 'approve',
     reason: r.reason ?? '', what: r.what ?? loc.p.what, step: step.do, why: ctx.why,
     frame: loc.frameId,
-  });
+  }, { signal: ctx.signal }).catch((e: Error) => { if (ctx.signal?.aborted) return 'stopped' as const; throw e; });
   // The agent ended, or Stop came, while the user was deciding: a late yes is nobody's.
   if (ctx.signal?.aborted) return { do: step.do, ok: false, gate: 'stopped', note: 'stopped' };
   if (decision === 'approved') { ctx.yes = r.what ?? loc.p.what; return null; }
@@ -309,7 +309,9 @@ async function clickAt(ctx: ActContext, loc: Located, step: { button?: 'left' | 
   if (isGecko && step.trusted && (await canUseRealInput(ctx))) { await realClick(); return ' (real mouse)'; }
   const before = await content<number>(ctx.tabId, 0, 'changes');
   const url = (await ext.tabs.get(ctx.tabId)).url;
-  await content(ctx.tabId, loc.frameId, 'click', { target: loc.target, x: loc.p.x, y: loc.p.y, button, count, modifiers: mods }, step.once);
+  // Sent one time only, always: a page that goes on the click can't answer, and the next one may have the same words.
+  await content(ctx.tabId, loc.frameId, 'click', { target: loc.target, x: loc.p.x, y: loc.p.y, button, count, modifiers: mods }, true)
+    .catch((e: Error) => { if (step.once || !/went before it answered/.test(e.message)) throw e; });
   if (isGecko && S.autoRetry && !step.once && !Number.isNaN(loc.gx) && step.trusted !== false && button === 'left' && (await canUseRealInput(ctx))) {
     await sleep(350);
     const after = await content<number>(ctx.tabId, 0, 'changes').catch(() => before + 1);
@@ -328,9 +330,14 @@ async function typeInto(ctx: ActContext, loc: Located, value: string, clear?: bo
   if (!isGecko) {
     await content(ctx.tabId, loc.frameId, clear ? 'selectAll' : at === 'start' ? 'focusStart' : 'focusEnd', { target: loc.target });
     // The keyboard goes to what has the focus, also when the field named couldn't take it.
-    await checkpoint(ctx, { focus: true }, textKinds(value));
+    const first = await checkpoint(ctx, { focus: true }, textKinds(value));
     if (clear) await cdp.press(ctx.tabId, 'Backspace');
-    await cdp.type(ctx.tabId, value, delay, async () => { await checkpoint(ctx, { focus: true }, textKinds(value)); });
+    const again = async () => {
+      const now = await checkpoint(ctx, { focus: true }, textKinds(value));
+      if (first.editor && now.editor !== first.editor) throw new Error('the page moved the focus out of the editor while it was typed into: look at what went where before you type the rest');
+    };
+    await cdp.type(ctx.tabId, value, delay, again);
+    if (first.editor) await again();
     return;
   }
   if (trusted && (await canUseRealInput(ctx))) {
@@ -526,7 +533,8 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
     case 'check': {
       const want = step.checked ?? true;
       if (loc.p.checked === want) return ok(`${what} was already ${want ? 'checked' : 'unchecked'}`);
-      const now = (watch = false) => content<{ native: boolean; reached: boolean; on: boolean }>(ctx.tabId, loc.frameId, 'checked', { target: loc.target, watch }).catch(() => null);
+      // This very box, not the next that fits its words: a list may drop a ticked item, and then it did work.
+      const now = (watch = false) => content<{ native: boolean; reached: boolean; on: boolean }>(ctx.tabId, loc.frameId, 'checked', { target: { ...loc.target, else: undefined }, watch }).catch(() => null);
       await now(true);
       await clickAt(ctx, loc, step);
       let is = await now();

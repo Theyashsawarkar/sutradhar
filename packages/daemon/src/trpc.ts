@@ -21,8 +21,8 @@ export const browserProc = t.procedure.use(({ ctx, next, path }) => {
 });
 
 /** Only an agent connection may call the agent API. */
-export const agentProc = t.procedure.use(({ ctx, next }) => {
+export const agentProc = t.procedure.use(({ ctx, next, signal }) => {
   if (ctx.conn.role === 'browser') throw new TRPCError({ code: 'FORBIDDEN', message: 'browsers may not call agent tools' });
   ctx.conn.role = 'agent';
-  return within(ctx.conn, () => next());
+  return within(ctx.conn, () => next(), signal);
 });

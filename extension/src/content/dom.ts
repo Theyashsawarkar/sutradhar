@@ -179,7 +179,15 @@ export function looksClickable(el: Element): boolean {
 const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
 
 /** The element around it as the page is drawn: a slot for what's put in one, the host for a shadow root. */
-export const around = (el: Element): Element | null => el.assignedSlot ?? el.parentElement ?? (el.getRootNode() as ShadowRoot).host ?? null;
+export function around(el: Element): Element | null {
+  const parent = el.parentElement;
+  const sr = parent && shadowOf(parent);
+  if (sr) {   // put in a slot of its parent's: found by name, as a closed root doesn't tell
+    const name = el.getAttribute('slot') ?? '';
+    for (const slot of Array.from(sr.querySelectorAll('slot'))) if ((slot.name || '') === name) return slot;
+  }
+  return parent ?? (el.getRootNode() as ShadowRoot).host ?? null;
+}
 /** closest(), through shadow roots too. */
 export function closestAround(el: Element, selector: string): Element | null {
   for (let e: Element | null = el; e; e = around(e)) if (e.matches(selector)) return e;
@@ -188,23 +196,28 @@ export function closestAround(el: Element, selector: string): Element | null {
 
 /**
  * Every way to read what an element says: its name, its text as it stands, and its parts one by one with their own
- * labels (an icon's title, a button's value), for words that only run together in the markup.
+ * labels (an icon's title, a button's value), for words that only run together in the markup. One by one only for what is
+ * small: a news link isn't a pay button because its teaser says "pay".
  */
+/** What inside something is a thing of its own, with its own words: a button on a card, the items below one in a tree. */
+const OWN = 'button, a[href], [role~=button], [role~=link], input[type=submit], input[type=button], input[type=image], [role=group], [role~=treeitem], [role=menu], [role^=menuitem], [role=tree]';
+
 export function wordsOf(el: Element): string[] {
-  const parts: string[] = [];
+  const parts: string[] = [], holder = !!el.querySelector(OWN);
   let left = 400;
   const walk = (node: Node, depth: number) => {
     if (depth > 30 || left <= 0) return;
     if (node.nodeType === Node.TEXT_NODE) { const t = clean(node.textContent); left -= t.length; parts.push(t); return; }
     if (!(node instanceof Element) || ['script', 'style', 'noscript', 'template'].includes(node.localName)) return;
+    if (holder && node !== el && node.matches(OWN)) return;
     if (node.localName === 'title' && node.closest('svg')) { parts.push(node.textContent ?? ''); return; }
     if (!isVisible(node, true) && getComputedStyle(node).display !== 'contents') return;
-    parts.push(node.getAttribute('aria-label') ?? '', node.getAttribute('alt') ?? '');
+    parts.push(node.getAttribute('aria-label') ?? '', node.getAttribute('alt') ?? '', node.getAttribute('title') ?? '');
     if (node.localName === 'input' && /^(button|submit|reset|image)$/.test((node as HTMLInputElement).type)) parts.push((node as HTMLInputElement).value);
     for (const c of renderedChildren(node)) walk(c, depth + 1);
   };
   walk(el, 0);
-  return [...new Set([nameOf(el), clean(textOf(el, 0, true, { n: 400 })), clean(parts.join(' ')), ...(parts.length <= 40 ? parts.map(clean) : [])])].filter(Boolean);
+  return [...new Set([...(holder ? [] : [nameOf(el), clean(textOf(el, 0, true, { n: 400 }))]), clean(parts.join(' ')), ...(parts.join('').length <= 40 ? parts.map(clean) : [])])].filter(Boolean);
 }
 
 /** `left`: how many more characters are wanted; a name never needs a whole page read. */
@@ -227,7 +240,7 @@ export function nameOf(el: Element): string {
   if (by) {
     const root = el.getRootNode() as Document | ShadowRoot;
     const parts = by.split(/\s+/).map((id) => (root.getElementById?.(id) ?? document.getElementById(id))).filter(Boolean) as Element[];
-    const s = clean(parts.map((p) => textOf(p)).join(' '));
+    const s = clean(parts.map((p) => clean(textOf(p)) || p.textContent).join(' '));   // it may be hidden, and names all the same
     if (s) return s;
   }
   const aria = clean(el.getAttribute('aria-label'));

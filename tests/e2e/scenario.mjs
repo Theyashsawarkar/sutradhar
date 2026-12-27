@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { agent, fixtures, ROOT, sandbox, startDaemon, until } from './harness.mjs';
-import { readFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const ONLY = process.env.E2E_ONLY ? new RegExp(process.env.E2E_ONLY, 'i') : null;
 const only = (t, name, fn) => t.test(name, { skip: !!(ONLY && !ONLY.test(name) && name !== 'connects and navigates') }, fn);
@@ -12,6 +12,8 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
   const sb = sandbox();
   sb.env.SUTRADHAR_BROWSER = home;
   const site = await fixtures();
+  mkdirSync(join(sb.env.XDG_CONFIG_HOME, 'sutradhar'), { recursive: true });
+  writeFileSync(join(sb.env.XDG_CONFIG_HOME, 'sutradhar/config.toml'), '[sites."localhost"]\neval = "deny"\n');
   const daemon = startDaemon(sb);
   await until(() => existsSync(sb.env.SUTRADHAR_SOCKET), 5000, 'daemon socket');
   const browser = launch(sb);
@@ -153,6 +155,23 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     await until(async () => /items 1,2,3/.test(await page()), 5000, 'real response again');
   });
 
+  await only(t, 'where scripts are off, a made-up answer is too', async () => {
+    const off = site.url.replace('127.0.0.1', 'localhost'), rule = { match: 'data.json', type: 'mock', body: '{"items":["made up"]}' };
+    const answer = async () => { await c.act.mutate({ steps: [{ do: 'click', selector: '#load' }] }); await new Promise((r) => setTimeout(r, 400)); return c.page_text.query({ all: true }); };
+    await c.navigate.mutate({ url: off + '/' });
+    await assert.rejects(c.eval_js.mutate({ why: 'test', code: '1' }), /turned this off/);
+    await assert.rejects(c.network_rules.mutate({ action: 'add', rule }), /turned this off/);
+    await c.network_rules.mutate({ action: 'add', rule: { match: 'nothing-here', type: 'block' } });   // blocking runs nothing
+    // allowed on one site, it doesn't follow the tab to the other
+    try {
+      await c.navigate.mutate({ url: site.url + '/' });
+      await c.network_rules.mutate({ action: 'add', rule });
+      assert.match(await answer(), /made/);
+      await c.navigate.mutate({ url: off + '/' });
+      assert.doesNotMatch(await answer(), /made/);
+    } finally { await c.network_rules.mutate({ action: 'clear' }); }
+  });
+
   await only(t, 'site notes travel with the site', async () => {
     assert.match(await c.site_notes.mutate({ site: '127.0.0.1', add: 'Fixture: "Load data" fetches /data.json' }), /Load data/);
     const r = await c.navigate.mutate({ url: site.url + '/page2.html' });
@@ -275,7 +294,7 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     await never([{ do: 'focus', selector: '.pay' }, { do: 'type', selector: '#off', value: ' ', force: true }], 'a space typed at a field that is off');
     await never([{ do: 'click', selector: '#twice', count: 2 }], 'a button that turns into Pay between two clicks');
     await never([{ do: 'press', selector: '#note', keys: 'Enter' }], 'a card form whose card field only its label names');
-    for (const id of ['d1', 'd2', 's3', 'd4', 'd5', 'i6', 'd7', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'm1', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10']) assert.match(await never([{ do: 'click', selector: `#${id}` }], `a button that isn't a <button> (${id})`), /handoff-declined/);
+    for (const id of ['d1', 'd2', 's3', 'd4', 'd5', 'i6', 'd7', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'm1', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'deep', 'm12', 'm13', 'm14', 'm15']) assert.match(await never([{ do: 'click', selector: `#${id}` }], `a button that isn't a <button> (${id})`), /handoff-declined/);
     await never([{ do: 'focus', selector: '#d2' }, { do: 'press', keys: 'Enter' }], 'Enter on one');
     await c.navigate.mutate({ url: site.url + '/pay-tricks.html' });
     const inner = await c.snapshot.query({}), at = inner.indexOf('Pay now', inner.indexOf('Continue')); assert.ok(at > 0);
@@ -287,6 +306,15 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     }
     assert.doesNotMatch(await act([{ do: 'select', selector: '#month', value: 'June' }]), /FAILED/, 'a drop-down pays nothing');
     await act([{ do: 'click', selector: '#milkt' }]); assert.match(await said(), /milk/, 'a thing on a list');
+    await act([{ do: 'click', selector: '#srct' }]); assert.match(await said(), /folder/, 'a folder is not what is in it');
+    const next = /^(\S+)/.exec(await c.find.query({ query: 'Next picture' }))[1];
+    await act([{ do: 'click', ref: next }]); assert.match(await said(), /next/, "a component's label isn't each of its buttons'");
+    for (const [id, name] of [['shoes', 'a product card with a Buy button on it'], ['news', "a news link whose teaser says pay"], ['slip', 'a mail about a pay slip'], ['back', 'a button in a component called Checkout']]) {
+      await act([{ do: 'click', selector: `#${id}` }]); assert.match(await said(), new RegExp(id), name);
+    }
+    assert.match(await act([{ do: 'click', selector: '#shoesbuy' }]), /handoff-declined/, 'but the button on the card');
+    assert.doesNotMatch(await act([{ do: 'check', selector: '.todo' }]), /FAILED/, 'an item that goes away when ticked');
+    assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelectorAll('.todo').length + ',' + document.querySelectorAll('.todo:checked').length" }), '"1,0"');
     await act([{ do: 'click', selector: '#prose' }]); assert.match(await said(), /read/);
     await act([{ do: 'click', selector: '#card' }]); assert.match(await said(), /card/);
     await act([{ do: 'click', selector: '#next' }]); assert.match(await said(), /signed in/, 'a login code is not a card');
@@ -317,7 +345,11 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     await c.navigate.mutate({ url: site.url + '/moving.html' });
     assert.doesNotMatch(await act([{ do: 'type', selector: '#q', value: 'blue shoes', submit: true }]), /FAILED/);
     assert.match(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#found').textContent" }), /found blue shoes/);
-    await act([{ do: 'type', selector: '#draft', value: 'xyz' }]);
+    sb.setAnswer('declined');   // swapped into a form that pays: Enter there is the user's
+    await act([{ do: 'type', selector: '#coup', value: 'AB\n' }]).catch(() => {});
+    assert.doesNotMatch(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#found').textContent" }), /PAID/);
+    sb.setAnswer(null);
+    assert.match(await act([{ do: 'type', selector: '#draft', value: 'xyz' }]), /FAILED.*moved the focus/, 'and the agent is told');
     assert.match(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#draft').innerHTML" }), /<b>bold<\/b>/, 'the draft keeps its formatting');
   });
 

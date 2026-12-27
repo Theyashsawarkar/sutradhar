@@ -10,7 +10,7 @@ import {
 import { DEFAULT_RISK, keyRisk, stepRisk, type KeyKind, type Risk, type RiskConfig } from './risk.ts';
 import { caption, cursorPos, keyChip, makeWay, moveCursor, noteStepTarget, restCursor, setOverlay } from './overlay.ts';
 import { hookFirefoxPage, listenForErrors, listenToMainWorld, state } from './hooks.ts';
-import { allElements, deepActive, describe, holdsPage } from './dom.ts';
+import { allElements, deepActive, describe, holdsPage, refFor } from './dom.ts';
 
 declare const chrome: any;
 const ext: any = (globalThis as any).browser ?? chrome;
@@ -55,6 +55,8 @@ function start() {
   const refuse = (r: Risk) => { if (r.level === 'handoff') throw new Error(`the page changed: this would now press ${r.what ?? 'something'}, which only the user does`); };
   const mine = (el: Element) => refuse(stepRisk('click', el, risk));
 
+  // Left by an extension that has been updated since: their buttons answer nobody.
+  for (const old of Array.from(document.querySelectorAll('sutradhar-overlay, sutradhar-pointer'))) old.remove();
   let reached = false, unwatch = () => {};
   const ops: Record<string, (a: any) => unknown> = {
     ping: () => ({ url: location.href, top: window.top === window }),
@@ -76,7 +78,7 @@ function start() {
       const all = el && a.px !== undefined ? [...new Set([el, pressedBy(el, a.px, a.py!)])] : [el];
       const risks = all.flatMap((e) => (a.keys ? a.keys.map((k) => keyRisk(k, e, risk)) : [stepRisk('click', e, risk)]));
       const r = risks.find((x) => x.level === 'handoff') ?? risks.find((x) => x.level === 'approve') ?? risks[0];
-      return { what: r.what ?? (el ? describe(el) : 'the page'), risk: r };
+      return { what: r.what ?? (el ? describe(el) : 'the page'), risk: r, editor: el && (el as HTMLElement).isContentEditable ? refFor(el) : undefined };
     },
     /** Is this checkbox, radio or switch on? (A label answers for its control.) native: a real input. */
     checked: (a) => {
@@ -107,7 +109,7 @@ function start() {
     risk: (a) => prepare(a.target, a.kind, risk, true).then((p) => p.risk).catch(() => ({ level: 'none' })),
     click: (a) => { const p = locate(a.target)!; synthClick(p ?? target(a.target), a.x, a.y, a.button, a.count, a.modifiers, mine); return true; },
     hover: (a) => { synthHover(target(a.target), a.x, a.y); return true; },
-    type: async (a) => { const el = target(a.target); if (a.clear) synthClear(el); await synthType(el, a.value, a.delay, a.at); return true; },
+    type: async (a) => { const el = target(a.target); if (a.clear) synthClear(el); await synthType(el, a.value, a.delay, a.at, (e) => refuse(keyRisk('enter', e, risk))); return true; },
     clear: (a) => { synthClear(target(a.target)); return true; },
     selectAll: (a) => { selectAllIn(target(a.target)); return true; },
     focusEnd: (a) => { focusEnd(target(a.target)); return true; },

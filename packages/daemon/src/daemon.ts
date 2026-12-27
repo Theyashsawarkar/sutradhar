@@ -26,7 +26,7 @@ import { seenNow } from './names.ts';
 import { proceed } from './scope.ts';
 import { handback, pause, resume, stopAll, takeover, pausedMs } from './control.ts';
 import { focusWindow } from './osinput.ts';
-import { recorder, startRecording, stopRecording, workingTab } from './record.ts';
+import { recorder, startRecording, stopRecording, workingTab, dropRecording } from './record.ts';
 import { z } from 'zod';
 
 /** For the `sutradhar` CLI (status, stop, resume). */
@@ -284,12 +284,14 @@ export async function runDaemon() {
     draining.on = true;
     server.close();
     mcpServer.close();
-    // 2. What's running finishes, for up to 20 s.
+    // 2. What waits for the user can't be answered any more; the rest finishes, for up to 20 s.
+    settleAll('stopped');
+    dropRecording();
     const deadline = Date.now() + Number(process.env.SUTRADHAR_DRAIN_MS || DRAIN_MS);
     while (busy() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
     const left = busy();
     log({ event: 'daemon-stop', pid: process.pid, unfinished: left });
-    // 3. Waiting gates can't be answered any more; say goodbye, flushing what was written.
+    // 3. Say goodbye, flushing what was written.
     settleAll('stopped');
     D.sessions.clear();
     writeBar();

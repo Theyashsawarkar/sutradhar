@@ -8,12 +8,14 @@ import { barChanged } from './bar.ts';
 import { loadConfig } from './config.ts';
 import { notify, type Shown } from './notify.ts';
 import { focusWindow } from './osinput.ts';
-import { outside } from './scope.ts';
+import { ended, outside } from './scope.ts';
 import { D, log, type Gate, type Outcome } from './state.ts';
 
 function host(url: string) { try { return new URL(url).hostname; } catch { return url; } }
 
-export async function openGate(g: Omit<Gate, 'id' | 'created' | 'resolve'>, timeoutMs?: number): Promise<Outcome> {
+/** `signal`: ends the wait when whoever asked is told to give up. */
+export async function openGate(g: Omit<Gate, 'id' | 'created' | 'resolve'>, timeoutMs?: number, signal: AbortSignal | undefined = ended()): Promise<Outcome> {
+  if (signal?.aborted) return 'stopped';
   const id = randomUUID().slice(0, 8);
   const cfg = loadConfig();
   const timeout = timeoutMs ?? (g.kind === 'handoff' ? cfg.handoff.timeout_minutes : cfg.approve.timeout_minutes) * 60000;
@@ -59,6 +61,7 @@ export async function openGate(g: Omit<Gate, 'id' | 'created' | 'resolve'>, time
       }, cfg.handoff.reminder_minutes * 60000);
     }
     timer = setTimeout(() => settle(id, 'timeout'), timeout);
+    signal?.addEventListener('abort', () => settle(id, 'stopped'), { once: true });
   });
 
   clearTimeout(reminder); clearTimeout(timer);

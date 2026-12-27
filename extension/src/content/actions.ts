@@ -264,7 +264,7 @@ export function synthClear(el: Element) {
   el.dispatchEvent(new W.Event('change', pageObj({ bubbles: true })));
 }
 
-export async function synthType(el: Element, text: string, delay = 0, at: 'start' | 'end' = 'end') {
+export async function synthType(el: Element, text: string, delay = 0, at: 'start' | 'end' = 'end', mayEnter: (el: Element) => void = () => {}) {
   if (at === 'start') focusStart(el); else focusEnd(el);
   const rich = (el as HTMLElement).isContentEditable;
   let sinceYield = 0, n = 0;
@@ -277,8 +277,10 @@ export async function synthType(el: Element, text: string, delay = 0, at: 'start
     }
     if (ch === '\n') {
       if (rich) await catchUp();
+      mayEnter(el);
       synthKey(el, 'Enter');
       if (rich) await catchUp();
+      n++;
       continue;
     }
     if (rich && ++sinceYield >= 40) { sinceYield = 0; await yieldTask(); }
@@ -303,7 +305,7 @@ function insert(el: Element, ch: string) {
     try { i.setSelectionRange(start + 1, start + 1); } catch { /* */ }
   } else {
     // An editor's content is more than its text: written as text, a draft would lose its formatting.
-    if (el.textContent || el.childElementCount) throw new Error('the page moved the focus out of the editor');
+    if (el.textContent || el.childElementCount) throw new Error(here ? "the editor didn't take the text" : 'the page moved the focus out of the editor');
     (el as HTMLElement).textContent = ch;
   }
   el.dispatchEvent(new W.InputEvent('input', pageObj({ bubbles: true, data: ch, inputType: 'insertText' })));
@@ -322,7 +324,10 @@ export function synthKey(el: Element | null, chord: string) {
   const parts = chord.split('+');
   const last = parts.pop()!, k = /^space$/i.test(last) ? ' ' : last;
   const mods = parts.map((m) => ({ ctrl: 'Control', cmd: 'Meta', super: 'Meta', option: 'Alt' } as Record<string, string>)[m.toLowerCase()] ?? m);
-  const t = el ?? deepActive() ?? document.body;
+  let t = el ?? deepActive() ?? document.body;
+  // A hidden box is worked through its label; the key is still the box's.
+  const box = (t as HTMLLabelElement).control as HTMLInputElement | null | undefined;
+  if (t.localName === 'label' && box && /^(checkbox|radio)$/.test(box.type)) t = box;
   const okDown = t.dispatchEvent(new W.KeyboardEvent('keydown', pageObj({ key: k, code: k, bubbles: true, cancelable: true, composed: true,
     ctrlKey: mods.includes('Control'), shiftKey: mods.includes('Shift'), altKey: mods.includes('Alt'), metaKey: mods.includes('Meta') })));
   if (okDown && !mods.length) {

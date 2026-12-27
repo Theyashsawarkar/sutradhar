@@ -8,7 +8,7 @@ import type { HubRouter } from '../../../packages/daemon/src/hub-router.ts';
 import type { Hello } from '../../../packages/protocol/src/schemas.ts';
 import { browserRouter, group } from './router.ts';
 import { rules } from './netrules.ts';
-import { ext, isGecko, S, SAVED_TABS, navs, moves } from './state.ts';
+import { ext, isGecko, S, SAVED_TABS, lastStep, navs, moves } from './state.ts';
 
 const HOST = 'sutradhar';
 let port: any = null;
@@ -113,9 +113,16 @@ function event(kind: string, tab: number | undefined, data: unknown) {
 }
 
 // ------------------------------------------------------------------ events
-ext.tabs.onCreated.addListener((tab: any) => {
+/** Did the user open this, from an agent's tab they have in front (Ctrl+T, a link in a new tab)? No step has run there lately, then. */
+async function byUser(opener: number, url?: string) {
+  if (/^(chrome|about|edge|brave|vivaldi):\/?\/?(newtab|new-tab-page|home|blank)\b/.test(url ?? '') && url !== 'about:blank') return true;
+  const front = (await ext.tabs.get(opener).catch(() => null))?.active;
+  return !!front && Date.now() - (S.activity.get(opener)?.time ?? 0) > 3000 && Date.now() - (lastStep.get(opener) ?? 0) > 3000;
+}
+ext.tabs.onCreated.addListener(async (tab: any) => {
   // A page opened by an agent's tab (popup, target=_blank) belongs to that agent too.
-  const owner = tab.openerTabId !== undefined ? S.agentTabs.get(tab.openerTabId) : undefined;
+  let owner = tab.openerTabId !== undefined ? S.agentTabs.get(tab.openerTabId) : undefined;
+  if (owner && (await byUser(tab.openerTabId, tab.pendingUrl ?? tab.url))) owner = undefined;
   if (owner) { S.agentTabs.set(tab.id, owner); freshPopups.set(tab.id, Date.now()); void group([tab.id], 'sutra'); }
   event('tab-created', tab.id, { url: tab.pendingUrl ?? tab.url, opener: tab.openerTabId, owner });
 });
@@ -143,7 +150,7 @@ ext.tabs.onActivated.addListener((info: { tabId: number; windowId: number }) => 
 // Popups and target=_blank links opened from an agent's tab (Chrome reports the source here).
 ext.webNavigation.onCreatedNavigationTarget?.addListener(async (d: { sourceTabId: number; tabId: number }) => {
   const owner = S.agentTabs.get(d.sourceTabId);
-  if (!owner) return;
+  if (!owner || (await byUser(d.sourceTabId))) return;
   freshPopups.set(d.tabId, Date.now());
   void group([d.tabId], 'sutra');
   if (!S.agentTabs.has(d.tabId)) {
@@ -161,7 +168,7 @@ ext.webNavigation.onCreatedNavigationTarget?.addListener(async (d: { sourceTabId
 });
 ext.tabs.onRemoved.addListener((tabId: number) => {
   S.agentTabs.delete(tabId); S.lentTabs.delete(tabId); S.overlays.delete(tabId); S.net.delete(tabId); rules.delete(tabId);
-  S.cursors.delete(tabId); S.activity.delete(tabId); freshPopups.delete(tabId); navs.delete(tabId); moves.delete(tabId);
+  S.cursors.delete(tabId); S.activity.delete(tabId); lastStep.delete(tabId); freshPopups.delete(tabId); navs.delete(tabId); moves.delete(tabId);
   event('tab-removed', tabId, {});
 });
 ext.downloads?.onChanged?.addListener((d: any) => {

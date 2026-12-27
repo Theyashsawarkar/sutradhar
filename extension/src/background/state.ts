@@ -77,6 +77,7 @@ export function hub() {
 
 /** Ask a frame's content script; injects it if the tab predates the extension. */
 export async function content<T = any>(tabId: number, frameId: number, op: string, args: object = {}, once = false): Promise<T> {
+  if (S.agentTabs.has(tabId) && op !== 'overlay') lastStep.set(tabId, Date.now());
   const ask = () => ext.tabs.sendMessage(tabId, { to: 'content', op, args }, { frameId });
   let r: any;
   if (once) {
@@ -121,6 +122,9 @@ export function splitRef(ref: string): { frameId: number; ref: string } {
   if (m) return { frameId: +m[1], ref: m[2] };
   return { frameId: 0, ref };
 }
+
+/** When an agent last did something in a tab: what opens from it right after is the agent's. */
+export const lastStep = new Map<number, number>();
 
 /** How often each tab's own page changed: a navigation is known to have arrived when this goes up (background.ts). */
 export const navs = new Map<number, number>();

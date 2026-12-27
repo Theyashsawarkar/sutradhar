@@ -16,7 +16,7 @@ import { nameFor } from './names.ts';
 import { within } from './scope.ts';
 import { dropRun, forgetTab, runOfTab } from './tabs.ts';
 import { stopHolds, handback, pause, resume, stopAll, takeover } from './control.ts';
-import { recorder, startRecording, stopRecording, workingTab } from './record.ts';
+import { dropRecording, recorder, startRecording, stopRecording, workingTab } from './record.ts';
 import type { BrowserRouter, PageGeometry } from '../../../extension/src/background/router.ts';
 import type { TRPCClient } from '@trpc/client';
 
@@ -75,6 +75,7 @@ export const hubRouter = t.router({
     }
     if (input.kind === 'tab-removed' && input.tab !== undefined) {
       settleFor({ tab: input.tab });
+      if (recorder.current?.tab === input.tab) dropRecording();
       for (const s of D.sessions.values()) { s.tabs.delete(input.tab); s.lent.delete(input.tab); if (s.tab === input.tab) s.tab = undefined; }
       forgetTab(input.tab);
     }
@@ -86,7 +87,7 @@ export const hubRouter = t.router({
     tab: z.number(), session: z.string(), url: z.string(), kind: z.enum(['handoff', 'approve']),
     reason: z.string(), what: z.string().optional(), step: z.string(), why: z.string().optional(),
     frame: z.number().optional(),
-  })).mutation(async ({ input, ctx }) => {
+  })).mutation(async ({ input, ctx, signal }) => {
     if (input.kind === 'approve') {
       const rule = needsApproval(input.url, 'approve');
       if (rule === 'allow') return 'approved' as const;
@@ -96,7 +97,7 @@ export const hubRouter = t.router({
     const steps = input.kind === 'handoff' ? handoffSteps(input.reason, input.step, input.what) : undefined;
     // The overlay lives in the top frame, so only a top-frame element can be ringed.
     return openGate({ kind: input.kind, session: input.session, browserId: ctx.conn.browserId!, tab: input.tab, url: input.url, title, what: input.what, reason: input.reason, why: input.why,
-      steps, ring: input.frame === 0 ? 'step' : undefined, inAct: true });
+      steps, ring: input.frame === 0 ? 'step' : undefined, inAct: true }, undefined, signal);
   }),
 
   /** The user's answer from the overlay card or the extension's panel. */

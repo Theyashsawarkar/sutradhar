@@ -2,7 +2,7 @@
 // or something only the user may do (pay, type a password, solve a CAPTCHA)?
 // Checked in the page for every step, whatever the agent asked for.
 
-import { around, closestAround, describe, isSecretField, looksClickable, nameOf, roleOf, SECRET_HINT, shadowOf, wordsOf } from './dom.ts';
+import { around, closestAround, deepQueryAll, describe, isSecretField, looksClickable, nameOf, roleOf, SECRET_HINT, shadowOf, wordsOf } from './dom.ts';
 
 export interface RiskConfig {
   /** Hosts where every action is the user's (payment gateways, banks). */
@@ -22,7 +22,7 @@ export const DEFAULT_RISK: RiskConfig = {
     'bankofbaroda.in', 'yesbank.in', 'idfcfirstbank.com', 'indusind.com', 'recaptcha.net', 'hcaptcha.com',
     'challenges.cloudflare.com', 'arkoselabs.com', 'funcaptcha.com',
   ],
-  handoffWords: String.raw`\b(pay( now| securely)?|buy( now)?|place (your )?order|complete (purchase|order|payment)|confirm (payment|purchase|order|and pay)|proceed to pay(ment)?|make payment|purchase|checkout|transfer( money| funds)?|send money|withdraw|donate|subscribe( now)?|start (free )?trial|upgrade( now)?|delete (my |your )?account|close (my |your )?account|deactivate account|i'?m not a robot|verify you are human)\b`,
+  handoffWords: String.raw`\b(pay(?![ -]?(slip|stub|day|roll|check|cheque|phone|gap|rise|scale|attention)s?\b)( now| securely)?|buy( now)?|place (your )?order|complete (purchase|order|payment)|confirm (payment|purchase|order|and pay)|proceed to pay(ment)?|make payment|purchase|checkout|transfer( money| funds)?|send money|withdraw|donate|subscribe( now)?|start (free )?trial|upgrade( now)?|delete (my |your )?account|close (my |your )?account|deactivate account|i'?m not a robot|verify you are human)\b`,
   approveWords: String.raw`\b(send|publish|post|tweet|reply( all)?|comment|delete|remove|discard|archive|merge|deploy|submit (application|review)|apply( now)?|accept|agree|sign up|register|unsubscribe|book( now)?|reserve|confirm|share|invite|cancel (order|subscription|booking))\b`,
 };
 
@@ -52,12 +52,14 @@ export function stepRisk(kind: string, el: Element | undefined, cfg: RiskConfig)
 
   if (kind === 'click' || kind === 'check' || kind === 'select' || kind === 'press' || kind === 'drag') {
     let found: Risk = { level: 'none', what };
-    // A component's own button may have no name: its host's label is what the user is told it is.
-    for (let host = (el.getRootNode() as ShadowRoot).host; host; host = (host.getRootNode() as ShadowRoot).host) {
+    const things = pressedThings(el);
+    // A component's own button may have no words: then its host's label is what the user is told it is.
+    if (things.length && !things.some((x) => wordsOf(x.target).length)) for (let host = (el.getRootNode() as ShadowRoot).host; host; host = (host.getRootNode() as ShadowRoot).host) {
       const label = host.getAttribute('aria-label') ?? '';
       if (saysSo(label, 'control', cfg.handoffWords)) return { level: 'handoff', reason: `"${label.slice(0, 60)}" moves money, buys something or removes an account`, what: describe(host) };
+      if (label) break;
     }
-    for (const { target, how } of pressedThings(el)) {
+    for (const { target, how } of things) {
       const what = describe(target);   // the button, whichever part of it was hit
       // Both what a screen reader is told and what is shown: a label may say one and mean the other.
       const names = wordsOf(target).map((n) => n.toLowerCase());
@@ -102,22 +104,22 @@ export function keyRisk(key: KeyKind, el: Element | undefined, cfg: RiskConfig):
 }
 
 /** Things that are pressed. (Not a text field or a drop-down: a click there only opens it.) */
-const CONTROL = 'button, a[href], area[href], [role=button], [role=link], [role^=menuitem], [role=option], [role=tab], [role=switch], [role=checkbox], [role=radio], [role=treeitem], [role=slider], input[type=range], input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio], summary, label';
+const CONTROL = 'button, a[href], area[href], [role~=button], [role~=link], [role~=menuitem], [role~=menuitemradio], [role~=menuitemcheckbox], [role~=option], [role~=tab], [role~=switch], [role~=checkbox], [role~=radio], [role~=treeitem], [role~=slider], input[type=range], input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio], summary, label';
 
-/** How sure it is that something is a button: a real control; built to be clicked; or only text, whose handler can't be seen. */
-export type How = 'control' | 'clickable' | 'text';
+/** How sure it is that something is a button: a real control; a link, which may hold a whole teaser; built to be clicked; or only text, whose handler can't be seen. */
+export type How = 'control' | 'link' | 'clickable' | 'text';
 
 /** All that a press on `el` may work: the control around it, a clickable thing inside that, else the text itself. */
 function pressedThings(el: Element): { target: Element; how: How }[] {
   // Using a field or a drop-down presses nothing, whatever its label says.
   if (/^(select|textarea|optgroup)$/.test(el.localName) || (el.localName === 'input' && !el.matches(CONTROL))) return [];
-  const control = closestAround(el, CONTROL), out: { target: Element; how: How }[] = control ? [{ target: control, how: 'control' }] : [];
-  for (let e: Element | null = el, i = 0; e && e !== document.body && e !== control && i < 6; e = around(e), i++) if (looksClickable(e)) { out.push({ target: e, how: 'clickable' }); break; }
-  // A component's text is its own, but drawn in a slot, perhaps inside a button in there: that button is pressed too.
-  for (const slot of Array.from(shadowOf(el)?.querySelectorAll('slot') ?? []).slice(0, 8)) {
-    const inner = closestAround(slot, CONTROL);
-    if (inner && !out.some((x) => x.target === inner)) out.push({ target: inner, how: 'control' });
-  }
+  const control = closestAround(el, CONTROL), out: { target: Element; how: How }[] = control ? [{ target: control, how: control.matches('a[href], area[href], [role~=link]') ? 'link' : 'control' }] : [];
+  for (let e: Element | null = el, i = 0; e && e !== document.body && e !== control && i < 15; e = around(e), i++) if (looksClickable(e)) { out.push({ target: e, how: 'clickable' }); break; }
+  // A component's text is its own, but drawn in a slot, perhaps inside a button in there: that button is pressed too. One
+  // without slots draws its own button.
+  const root = shadowOf(el), slots = Array.from(root?.querySelectorAll('slot') ?? []).slice(0, 8);
+  const inners = slots.length ? slots.map((x) => closestAround(x, CONTROL)) : Array.from(root?.querySelectorAll(CONTROL) ?? []).slice(0, 3);
+  for (const inner of inners) if (inner && !out.some((x) => x.target === inner)) out.push({ target: inner, how: 'control' });
   const words = !control && !/^(select|textarea|input|h[1-6]|html|body)$/.test(el.localName) && !(el as HTMLElement).isContentEditable && roleOf(el) !== 'heading';
   // (More than a label's worth of text is no button, and reading a whole page of it takes time.)
   if (words && (el.textContent?.length ?? 0) <= 200 && !out.some((x) => x.target === el)) out.push({ target: el, how: 'text' });
@@ -125,13 +127,14 @@ function pressedThings(el: Element): { target: Element; how: How }[] {
 }
 
 /**
- * Does this name say what `words` say? A real control: anywhere in it. Something built to be clicked may be a whole
+ * Does this name say what `words` say? A real control: anywhere in it. A link as well, when it isn't a whole teaser. Something built to be clicked may be a whole
  * card of text: only when it's short, or begins so ("Pay ₹1,447 with UPI, card or net banking"). Mere text: only when it
  * says nothing else ("Pay now", "Pay ₹1,447"), for "Buy milk" is a thing on a list.
  */
 export function saysSo(name: string, how: How, words: string): boolean {
   const n = name.replace(/\s+/g, ' ').trim().toLowerCase(), first = "^[^\\p{L}]*";
   if (how === 'control') return new RegExp(words, 'iu').test(n.slice(0, 120));
+  if (how === 'link') return new RegExp(n.length <= 60 ? words : first + words, 'iu').test(n);
   if (how === 'clickable') return new RegExp(n.length <= 40 ? words : first + words, 'iu').test(n);
   return new RegExp(`${first}(?:${words})[^\\p{L}]*$`, 'iu').test(n);
 }
@@ -142,7 +145,7 @@ function isSubmit(el: Element) {
 }
 
 function formHasPayment(form: Element) {
-  for (const f of Array.from(form.querySelectorAll('input'))) {
+  for (const f of deepQueryAll(form, 'input') as HTMLInputElement[]) {
     const ac = (f.getAttribute('autocomplete') ?? '').toLowerCase();
     if (ac.startsWith('cc-')) return true;
     const hint = [f.name, f.id, f.getAttribute('placeholder'), f.getAttribute('aria-label'), nameOf(f)].join(' ').toLowerCase();
