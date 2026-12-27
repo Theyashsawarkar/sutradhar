@@ -33,18 +33,19 @@ async function browser(sb, { kind = 'zen', pid = 100, start = '1', tabs = [[12, 
       sweep: p.input(any).mutation(() => ({ closed: 0, returned: 0 })),
     }),
     page: t.router({
-      act: p.input(any).mutation(async ({ input, signal }) => { st.acts.push(input.tab); st.steps.push(...input.steps); while (st.hang === true && !signal?.aborted) await sleep(20); if (signal?.aborted) st.cancelled = true; return { results: input.steps.map((s) => ({ do: s.do, ok: true })), url: info(input.tab).url, title: 't', status: 'complete', dialogs: [] }; }),
+      act: p.input(any).mutation(async ({ input, signal }) => { st.acts.push(input.tab); st.steps.push(...input.steps); while (st.hang === true && !signal?.aborted && !st.gone) await sleep(20); if (signal?.aborted) st.cancelled = true; return { results: input.steps.map((s) => ({ do: s.do, ok: true })), url: info(input.tab).url, title: 't', status: 'complete', dialogs: [] }; }),
       dialogs: p.input(any).query(() => []),
-      eval: p.input(any).mutation(async () => { while (st.hang) await sleep(20); return { value: 1 }; }),
-      console: p.input(any).query(async () => { while (st.hang) await sleep(20); return []; }),
-      snapshot: p.input(any).query(async () => { while (st.hang) await sleep(20); return { text: '' }; }),
+      eval: p.input(any).mutation(async () => { while (st.hang && !st.gone) await sleep(20); return { value: 1 }; }),
+      console: p.input(any).query(async () => { while (st.hang && !st.gone) await sleep(20); return []; }),
+      snapshot: p.input(any).query(async () => { while (st.hang && !st.gone) await sleep(20); return { text: '' }; }),
       find: p.input(any).query(() => [{ ref: 'e7', what: 'button' }]),
       screenshot: p.input(any).query(() => ({ data: '', mime: 'image/png' })),
     }),
     ui: t.router({ show: p.input(any).mutation(() => true), stop: p.mutation(() => true), paused: p.input(any).mutation(({ input }) => { st.paused = input.paused; return true; }), acting: p.input(any).mutation(() => true) }),
-    data: t.router({ history: p.input(any).query(async () => { while (st.hang) await sleep(20); return []; }), cookies: p.input(any).query(() => [{ name: 'sid', value: 'secret' }]) }),
+    data: t.router({ history: p.input(any).query(async () => { while (st.hang && !st.gone) await sleep(20); return []; }), cookies: p.input(any).query(() => [{ name: 'sid', value: 'secret' }]) }),
   });
   const sock = await open(sb);
+  st.gone = false; sock.on('close', () => { st.gone = true; });   // nothing here outlives its test
   const peer = createPeer({ router, send: (f) => { if (!sock.destroyed) sock.write(JSON.stringify(f) + '\n'); }, idPrefix: 'x', pathPrefix: 'hub.' });
   sock.write(JSON.stringify({ t: 'meta', exe: `/opt/${kind}/${kind}`, ...(pid ? { pid, start } : {}) }) + '\n');
   wire(sock, peer);
