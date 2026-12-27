@@ -26,11 +26,11 @@ export interface PeerOptions<Ctx> {
   idPrefix?: string;
   /** Prepended to every outgoing call's path ("hub." → the remote's `hub` sub-router). */
   pathPrefix?: string;
-  /** Rewrites what crosses the pipe (the daemon: its own tab ids ⇄ the browser's). `out` may throw: the call fails unsent. */
   /** How long a call may wait for its answer (ms; 0 or none: for good). Nothing is waited for longer, whoever asked. */
   limit?: (path: string, input: unknown) => number;
   /** Milliseconds that don't count towards a limit, so far (the user's Pause). */
   stoodStill?: () => number;
+  /** Rewrites what crosses the pipe (the daemon: its own tab ids ⇄ the browser's). `out` may throw: the call fails unsent. */
   translate?: { out: (path: string, input: unknown) => unknown; back: (path: string, data: unknown) => unknown; in: (path: string, input: unknown) => unknown };
 }
 
@@ -55,6 +55,10 @@ export function createPeer<Remote extends AnyTRPCRouter, Ctx = unknown>(opts: Pe
     observable((observer) => {
       if (closed) {
         observer.error(clientError({ code: 'CLIENT_CLOSED_REQUEST', message: 'connection closed' }));
+        return () => {};
+      }
+      if (op.signal?.aborted) {
+        observer.error(clientError({ code: 'CLIENT_CLOSED_REQUEST', message: 'cancelled' }));
         return () => {};
       }
       const id = `${opts.idPrefix ?? ''}${++seq}`;

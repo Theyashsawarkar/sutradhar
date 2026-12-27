@@ -29,8 +29,9 @@ export function isRunning(kind: string, proc = '/proc'): boolean {
     try {
       if (statSync(`${proc}/${pid}`).uid !== process.getuid!()) continue;
       const argv = readFileSync(`${proc}/${pid}/cmdline`, 'utf8').split('\0');
-      const exe = (argv[0] ?? '').split('/').at(-1)!.toLowerCase();
-      if ((EXE[kind] ?? new RegExp(`^${kind}(-bin)?$`)).test(exe) && !argv.some((a) => /^(--?headless|--type=|-contentproc)/.test(a))) return true;
+      // Chromium rewrites its arguments into one string with spaces.
+      const line = argv.join(' '), exe = (argv[0] ?? '').split(' ')[0].split('/').at(-1)!.toLowerCase();
+      if ((EXE[kind] ?? new RegExp(`^${kind}(-bin)?$`)).test(exe) && !/ (--?headless|--type=|-contentproc)/.test(line)) return true;
     } catch { /* gone, or not ours */ }
   }
   return false;

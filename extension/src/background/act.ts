@@ -3,6 +3,7 @@
 // the best input the browser offers.
 
 import type { Step, StepResult } from '../../../packages/protocol/src/schemas.ts';
+import type { KeyKind } from '../content/risk.ts';
 import * as cdp from './cdp.ts';
 import { content, ext, frames, hub, isGecko, S, sleep, splitRef, waitLoad } from './state.ts';
 
@@ -15,38 +16,125 @@ type Prepared = {
 
 interface Located { frameId: number; target: any; p: Prepared; gx: number; gy: number }
 
-export interface ActContext { tabId: number; session: string; why?: string; signal?: AbortSignal }
+export interface ActContext {
+  tabId: number; session: string; why?: string; signal?: AbortSignal;
+  /** Stop's count when this began. */
+  gen?: number;
+  /** The step under way, and what the user said yes to in it. */
+  step?: Step; yes?: string;
+}
 
-/** Where frame `frameId`'s viewport starts, in the tab's top viewport. */
-async function frameOrigin(tabId: number, frameId: number): Promise<{ x: number; y: number } | null> {
-  if (frameId === 0) return { x: 0, y: 0 };
+/** The step ends here with this result: it was the user's to do, or they said no. */
+class Held extends Error { constructor(readonly result: StepResult) { super(result.note); } }
+const failed = (step: Step['do'], e: unknown): StepResult => (e instanceof Held ? e.result : { do: step, ok: false, error: (e as Error).message });
+
+interface Origin { x: number; y: number; sx: number; sy: number }
+interface Slot { src: string; width: number; height: number; off: Origin | null }
+
+/** Where frame `frameId`'s viewport starts in the tab's top viewport, and its scale there. */
+async function frameOrigin(tabId: number, frameId: number): Promise<Origin | null> {
+  if (frameId === 0) return { x: 0, y: 0, sx: 1, sy: 1 };
   const all = await frames(tabId);
   const me = all.find((f) => f.frameId === frameId);
   if (!me) return null;
   const siblings = all.filter((f) => f.parentFrameId === me.parentFrameId).sort((a, b) => a.frameId - b.frameId);
   const parent = await frameOrigin(tabId, me.parentFrameId);
   if (!parent) return null;
-  const off = await content<{ x: number; y: number } | null>(tabId, me.parentFrameId, 'frameOffset', { src: me.url, index: siblings.indexOf(me) }).catch(() => null);
+  const off = await content<Origin | null>(tabId, me.parentFrameId, 'frameOffset', { src: me.url, index: siblings.indexOf(me) }).catch(() => null);
   if (!off) return null;
-  return { x: parent.x + off.x, y: parent.y + off.y };
+  return { x: parent.x + off.x * parent.sx, y: parent.y + off.y * parent.sy, sx: parent.sx * off.sx, sy: parent.sy * off.sy };
 }
 
-/** The element at a top-page point that falls inside a child frame of `parent` (null: that frame can't be asked). */
-async function intoFrame(ctx: ActContext, parent: number, at: { x: number; y: number }, kind: string, force?: boolean): Promise<Located | null> {
-  for (const f of await frames(ctx.tabId)) {
+/** The frames an `<iframe>` in `parent` may be: those of its size, its own address first. (The browser doesn't say which.) */
+async function framesAt(tabId: number, parent: number, slot: Slot) {
+  const out: { frameId: number; url: string }[] = [];
+  for (const f of await frames(tabId)) {
     if (f.parentFrameId !== parent) continue;
-    const o = await frameOrigin(ctx.tabId, f.frameId);
-    if (!o) continue;
-    const target = { x: at.x - o.x, y: at.y - o.y };
-    const size = await content<{ innerWidth: number; innerHeight: number }>(ctx.tabId, f.frameId, 'geometry').catch(() => null);
-    if (!size || target.x < 0 || target.y < 0 || target.x > size.innerWidth || target.y > size.innerHeight) continue;
-    const p = await content<Prepared>(ctx.tabId, f.frameId, 'prepare', { target, kind, force }).catch(() => null);
-    if (!p) continue;
-    if (/^i?frame$/.test(p.tag)) { const deeper = await intoFrame(ctx, f.frameId, at, kind, force); if (deeper) return deeper; }
-    return { frameId: f.frameId, target, p, gx: at.x, gy: at.y };
+    const g = await content<{ innerWidth: number; innerHeight: number }>(tabId, f.frameId, 'geometry').catch(() => null);
+    if (g && Math.abs(g.innerWidth - slot.width) <= 1 && Math.abs(g.innerHeight - slot.height) <= 1) out.push(f);
   }
-  return null;
+  return out.sort((a, b) => Number(b.url === slot.src) - Number(a.url === slot.src));
 }
+const inside = (at: { x: number; y: number }, o: Origin) => ({ x: (at.x - o.x) / o.sx, y: (at.y - o.y) / o.sy });
+const unseen = () => new Error("can't see what is there in the embedded page, so it isn't pressed; use a ref from inside the frame (f3:e7), or hand the step to the user");
+
+// ------------------------------------------------------------------ the checkpoint
+// Every click and every key passes here right before it goes out, whatever step it came from: what it would really
+// reach is judged, not what the step named. A step may name one thing and press another (a label, a covered button, a
+// frame, a field whose Enter submits the form), and the page may have changed since it was found.
+interface Judged { frameId: number; what: string; risk: Prepared['risk'] }
+type Reach = { point: { x: number; y: number } } | { frameId: number; target: any } | { focus: true };
+
+async function judge(ctx: ActContext, at: Reach, keys?: KeyKind[], frameId = 0): Promise<Judged> {
+  const here = 'point' in at ? at.point : 'target' in at ? { target: at.target } : {};
+  if ('target' in at) frameId = at.frameId;
+  const r = await content<{ frame?: Slot; what: string; risk: Judged['risk'] }>(ctx.tabId, frameId, 'judge', { ...here, keys });
+  if (!r.frame) return { frameId, what: r.what, risk: r.risk };
+  if ('point' in at && !r.frame.off) throw unseen();
+  const found: Judged[] = [];
+  for (const f of await framesAt(ctx.tabId, frameId, r.frame)) {
+    const next: Reach = 'point' in at ? { point: inside(at.point, r.frame.off!) } : { focus: true };
+    found.push(await judge(ctx, next, keys, f.frameId));
+  }
+  if (!found.length) throw unseen();
+  return found.find((x) => x.risk.level === 'handoff') ?? found.find((x) => x.risk.level === 'approve') ?? found[0];
+}
+
+/** Nothing goes out under a card that waits for the user, nor after Stop. */
+function free(ctx: ActContext) {
+  if (ctx.signal?.aborted || (ctx.gen !== undefined && S.stopGen !== ctx.gen)) throw new Held({ do: ctx.step!.do, ok: false, gate: 'stopped', note: 'stopped by the user' });
+  if (S.overlays.get(ctx.tabId)?.mode === 'waiting') throw new Error('sutradhar is waiting for the user in this tab; wait for their answer');
+}
+
+async function checkpoint(ctx: ActContext, at: Reach, keys?: KeyKind[]) {
+  for (let i = 0; i < 3; i++) {
+    const j = await judge(ctx, at, keys);
+    const name = j.risk.what ?? j.what;
+    if (j.risk.level === 'none' || (j.risk.level === 'approve' && ctx.yes === name)) { free(ctx); return; }
+    const stop = await gate(ctx, ctx.step!, { frameId: j.frameId, target: {}, p: j as unknown as Prepared, gx: NaN, gy: NaN });
+    if (stop) throw new Held(stop);
+    // Said yes to: look again, minutes may have passed.
+  }
+  throw new Error('the page keeps changing what is there; take a new snapshot');
+}
+
+/** Keys that move around or do nothing by themselves. */
+const HARMLESS_KEY = /^(esc|escape|tab|arrow\w+|up|down|left|right|home|end|page_?up|page_?down|f\d+|shift|control|ctrl|alt|meta)$/i;
+function keyKind(chord: string): KeyKind | undefined {
+  const key = chord === '+' ? '+' : chord.split('+').at(-1)!;
+  return HARMLESS_KEY.test(key) ? undefined : /^(enter|return|numpadenter|kp_enter)$/i.test(key) ? 'enter' : /^(space| |)$/i.test(key) ? 'space' : 'text';
+}
+const textKinds = (text: string): KeyKind[] => (/[\n\r]/.test(text) ? ['text', 'enter'] : ['text']);
+
+/** The same checkpoint for the real mouse and keyboard (the os_input tool). null: go ahead. */
+export async function clearInput(ctx: ActContext, a: { action: string; x?: number; y?: number; keys?: string; text?: string }): Promise<string | null> {
+  ctx.step = { do: a.action === 'click' || a.action === 'drag' ? 'click' : 'press' } as Step;
+  try {
+    if (a.x !== undefined && a.y !== undefined) await checkpoint(ctx, { point: { x: a.x, y: a.y } });
+    else if (a.action === 'type') await checkpoint(ctx, { focus: true }, textKinds(a.text ?? ''));
+    else if (a.action === 'key' && keyKind(a.keys ?? '')) await checkpoint(ctx, { focus: true }, [keyKind(a.keys!)!]);
+    else free(ctx);
+    return null;
+  } catch (e) {
+    // The browser's own pages, where no page script runs and nobody pays: what os_input is there for.
+    if (/^can't script this tab/.test((e as Error).message)) return null;
+    return (e as Error).message;
+  }
+}
+
+/** The element at a point (in `parent`'s pixels) that falls on an `<iframe>` there: the one inside it. */
+async function intoFrame(ctx: ActContext, parent: number, slot: Slot, at: { x: number; y: number }, kind: string, force?: boolean): Promise<Omit<Located, 'gx' | 'gy'>> {
+  if (!slot.off) throw unseen();
+  const target = inside(at, slot.off);
+  for (const f of await framesAt(ctx.tabId, parent, slot)) {
+    const p = await content<Prepared>(ctx.tabId, f.frameId, 'prepare', { target, kind, force });
+    if (!/^i?frame$/.test(p.tag)) return { frameId: f.frameId, target, p };
+    return intoFrame(ctx, f.frameId, await content<Slot>(ctx.tabId, f.frameId, 'slot', { target }), target, kind, force);
+  }
+  throw unseen();
+}
+/** Steps that press nothing. */
+const PASSIVE = /^(scroll|wait|hover|move|focus)$/;
 
 async function locate(ctx: ActContext, target: any, kind: string, force?: boolean): Promise<Located> {
   const t = { ...target };
@@ -58,13 +146,13 @@ async function locate(ctx: ActContext, target: any, kind: string, force?: boolea
   for (const frameId of order) {
     try {
       const p = await content<Prepared>(ctx.tabId, frameId, 'prepare', { target: t, kind, force });
-      if (order.length === 1 && t.ref === undefined && /^i?frame$/.test(p.tag)) {
-        // A point inside an embedded page: what's under it there is what counts, not the frame around it.
-        const inner = await intoFrame(ctx, frameId, t, kind, force);
-        if (inner) return inner;
+      const o = (await frameOrigin(ctx.tabId, frameId)) ?? { x: NaN, y: NaN, sx: 1, sy: 1 };
+      const gx = p.x * o.sx + o.x, gy = p.y * o.sy + o.y;
+      if (/^i?frame$/.test(p.tag) && !PASSIVE.test(kind)) {
+        // Pressing an embedded page presses what is under that point in it.
+        return { ...(await intoFrame(ctx, frameId, await content<Slot>(ctx.tabId, frameId, 'slot', { target: t }), { x: p.x, y: p.y }, kind, force)), gx, gy };
       }
-      const o = (await frameOrigin(ctx.tabId, frameId)) ?? { x: NaN, y: NaN };
-      return { frameId, target: t, p, gx: p.x + o.x, gy: p.y + o.y };
+      return { frameId, target: t, p, gx, gy };
     } catch (e) { firstErr ??= e; if (t.ref) break; }
   }
   // The main page's answer is the useful one, not an ad frame's "can't script this".
@@ -83,7 +171,7 @@ async function gate(ctx: ActContext, step: Step, loc: Located): Promise<StepResu
   });
   // The agent ended, or Stop came, while the user was deciding: a late yes is nobody's.
   if (ctx.signal?.aborted) return { do: step.do, ok: false, gate: 'stopped', note: 'stopped' };
-  if (decision === 'approved') return null;
+  if (decision === 'approved') { ctx.yes = r.what ?? loc.p.what; return null; }
   const notes: Record<string, string> = {
     'handoff-done': `the user did this step themselves (${r.reason}); take a new snapshot to see the result`,
     'handoff-declined': `the user declined to do this step (${r.reason}); stop this task and ask them`,
@@ -106,24 +194,6 @@ async function cleared(ctx: ActContext, step: Step, target: any, kind: string, f
   if (now.p.what !== loc.p.what || now.p.risk.level !== loc.p.risk.level) throw new Error(`the page changed while the user was asked: ${loc.p.what} is now ${now.p.what}; take a new snapshot`);
   return { loc: now };
 }
-
-/** Clears with the user what the keyboard would act on: a key needs no target, so what has the focus is judged. */
-async function clearFocused(ctx: ActContext, step: Step): Promise<StepResult | null> {
-  type Active = { iframe?: boolean; what: string; risk: Prepared['risk'] } | null;
-  const ask = (frameId: number) => content<Active>(ctx.tabId, frameId, 'active').catch(() => null);
-  let frameId = 0, a = await ask(0);
-  if (a?.iframe) {
-    a = null;
-    for (const f of await frames(ctx.tabId)) {
-      if (!f.frameId) continue;
-      const x = await ask(f.frameId);
-      if (x && !x.iframe && x.risk.level !== 'none') { a = x; frameId = f.frameId; break; }
-    }
-  }
-  return a ? gate(ctx, step, { frameId, target: {}, p: a as unknown as Prepared, gx: NaN, gy: NaN }) : null;
-}
-/** Keys that move around or do nothing by themselves. */
-const HARMLESS_KEY = /^(esc|escape|tab|arrow\w+|up|down|left|right|home|end|page_?up|page_?down|f\d+|shift|control|ctrl|alt|meta)$/i;
 
 async function osInput(ctx: ActContext, action: object) {
   return hub().osInput.mutate({ tab: ctx.tabId, ...action } as never);
@@ -166,13 +236,15 @@ async function typingDelay(ctx: ActContext, length: number) {
 async function clickAt(ctx: ActContext, loc: Located, step: { button?: 'left' | 'right' | 'middle'; count?: number; modifiers?: string[]; trusted?: boolean; once?: boolean }) {
   const button = step.button ?? 'left', count = step.count ?? 1, mods = step.modifiers ?? [];
   await point(ctx, loc, true, `${count === 2 ? 'Double-clicking' : button === 'right' ? 'Right-clicking' : 'Clicking'} ${short(loc.p.what)}`);
-  if (!isGecko && !Number.isNaN(loc.gx)) { await cdp.click(ctx.tabId, loc.gx, loc.gy, button, count, mods); return ''; }
+  const there = { point: { x: loc.gx, y: loc.gy } };
+  if (!isGecko && !Number.isNaN(loc.gx)) { await checkpoint(ctx, there); await cdp.click(ctx.tabId, loc.gx, loc.gy, button, count, mods); return ''; }
+  await checkpoint(ctx, { frameId: loc.frameId, target: loc.target });
   // Firefox's popup blocker drops synthetic clicks on new-tab links: open it as the click would.
   if (isGecko && loc.p.href && button === 'left' && (loc.p.newTab || mods.includes('Control')) && !step.trusted) {
     await ext.tabs.create({ url: loc.p.href, openerTabId: ctx.tabId, active: false });
     return ' (opened in a new tab)';
   }
-  if (isGecko && step.trusted && (await canUseRealInput(ctx))) { await osInput(ctx, { action: 'click', x: loc.gx, y: loc.gy, button, count, modifiers: mods }); return ' (real mouse)'; }
+  if (isGecko && step.trusted && (await canUseRealInput(ctx))) { await checkpoint(ctx, there); await osInput(ctx, { action: 'click', x: loc.gx, y: loc.gy, button, count, modifiers: mods }); return ' (real mouse)'; }
   const before = await content<number>(ctx.tabId, 0, 'changes');
   const url = (await ext.tabs.get(ctx.tabId)).url;
   await content(ctx.tabId, loc.frameId, 'click', { target: loc.target, x: loc.p.x, y: loc.p.y, button, count, modifiers: mods }, step.once);
@@ -181,6 +253,7 @@ async function clickAt(ctx: ActContext, loc: Located, step: { button?: 'left' | 
     const after = await content<number>(ctx.tabId, 0, 'changes').catch(() => before + 1);
     const tab = await ext.tabs.get(ctx.tabId);
     if (after === before && tab.url === url && tab.status === 'complete') {
+      await checkpoint(ctx, there);
       await osInput(ctx, { action: 'click', x: loc.gx, y: loc.gy, button, count, modifiers: mods });
       return ' (the page ignored a synthetic click; repeated with the real mouse)';
     }
@@ -193,25 +266,32 @@ async function typeInto(ctx: ActContext, loc: Located, value: string, clear?: bo
   const delay = await typingDelay(ctx, value.length);
   if (!isGecko) {
     await content(ctx.tabId, loc.frameId, clear ? 'selectAll' : at === 'start' ? 'focusStart' : 'focusEnd', { target: loc.target });
+    // The keyboard goes to what has the focus, also when the field named couldn't take it.
+    await checkpoint(ctx, { focus: true }, textKinds(value));
     if (clear) await cdp.press(ctx.tabId, 'Backspace');
     await cdp.type(ctx.tabId, value, delay);
     return;
   }
   if (trusted && (await canUseRealInput(ctx))) {
     await content(ctx.tabId, loc.frameId, clear ? 'selectAll' : 'focusEnd', { target: loc.target });
+    await checkpoint(ctx, { focus: true }, textKinds(value));
     await osInput(ctx, { action: 'focus' });
     if (clear) await osInput(ctx, { action: 'key', keys: 'BackSpace' });
     await osInput(ctx, { action: 'type', text: value });
     return;
   }
+  await checkpoint(ctx, { frameId: loc.frameId, target: loc.target }, textKinds(value));
   await content(ctx.tabId, loc.frameId, 'type', { target: loc.target, value, clear, delay, at });
 }
 
 async function pressKeys(ctx: ActContext, keys: string, loc?: Located, trusted?: boolean) {
   if (loc) await content(ctx.tabId, loc.frameId, 'focus', { target: loc.target });
   await content(ctx.tabId, 0, 'keys', { keys, label: `Pressing ${keys}` }).catch(() => {});
-  if (!isGecko) { await cdp.press(ctx.tabId, keys); return; }
-  if (trusted && (await canUseRealInput(ctx))) { await osInput(ctx, { action: 'key', keys }); return; }
+  const kind = keyKind(keys);
+  const pass = (at: Reach) => (kind ? checkpoint(ctx, at, [kind]) : free(ctx));
+  if (!isGecko) { await pass({ focus: true }); await cdp.press(ctx.tabId, keys); return; }
+  if (trusted && (await canUseRealInput(ctx))) { await pass({ focus: true }); await osInput(ctx, { action: 'key', keys }); return; }
+  await pass(loc ? { frameId: loc.frameId, target: loc.target } : { focus: true });
   await content(ctx.tabId, loc?.frameId ?? 0, 'key', { target: loc?.target, keys });
 }
 
@@ -231,6 +311,8 @@ const hasTarget = (s: any) => s.ref || s.selector || s.text || (s.x !== undefine
 
 export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> {
   const ok = (note: string): StepResult => ({ do: step.do, ok: true, note });
+  ctx.step = step; ctx.yes = undefined;
+  free(ctx);
   switch (step.do) {
     case 'wait': {
       if (step.ms) {
@@ -282,7 +364,7 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
           // A select's value given as a string: select it rather than type.
           if (sub.do === 'type' && loc.p.tag === 'select') r = await runStep(ctx, { do: 'select', ...target, value: value as string });
           else r = await runStep(ctx, sub);
-        } catch (e) { r = { do: sub.do, ok: false, error: (e as Error).message }; }
+        } catch (e) { r = failed(sub.do, e); }
         if (!r.ok) return { ...r, do: 'fill', note: [...notes, r.note].filter(Boolean).join('; ') };
         notes.push(r.note ?? '');
       }
@@ -300,6 +382,7 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
       const note = await content<string>(ctx.tabId, a.frameId, 'drag', { from: a.target, to: b.target, fx: a.p.x, fy: a.p.y, tx: b.p.x, ty: b.p.y });
       return ok(`${note}: ${a.p.what} → ${b.p.what}`);
     }
+    if (!isGecko || step.trusted) await checkpoint(ctx, { point: { x: a.gx, y: a.gy } });   // a drag that ends where it began is a click
     if (isGecko && (await canUseRealInput(ctx))) await osInput(ctx, { action: 'drag', x: a.gx, y: a.gy, x2: b.gx, y2: b.gy });
     else if (isGecko) return ok(await content<string>(ctx.tabId, a.frameId, 'drag', { from: a.target, to: b.target, fx: a.p.x, fy: a.p.y, tx: b.p.x, ty: b.p.y }));
     else await cdp.drag(ctx.tabId, a.gx, a.gy, b.gx, b.gy);
@@ -307,14 +390,13 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
   }
 
   if (!hasTarget(step) && step.do === 'press') {
-    if (!HARMLESS_KEY.test(step.keys.split('+').at(-1)!)) { const g = await clearFocused(ctx, step); if (g) return g; }
     await pressKeys(ctx, step.keys, undefined, step.trusted);
     await settle(ctx);
     return ok(`pressed ${step.keys}`);
   }
   if (!hasTarget(step)) throw new Error(`${step.do} needs a target: ref, selector, text or x/y`);
 
-  const { loc, stop } = await cleared(ctx, step, step, step.do, (step as any).force); if (stop) return stop;
+  const { loc, stop } = await cleared(ctx, step, step, step.do === 'press' ? 'focus' : step.do, (step as any).force); if (stop) return stop;
   const what = loc.p.what;
   if (loc.p.covered && !(step as any).force && ['click', 'hover', 'check'].includes(step.do)) {
     throw new Error(`${what} is covered by ${loc.p.covered}; close that first, or pass force=true`);
@@ -339,7 +421,7 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
       if (!loc.p.editable && loc.p.tag !== 'select') {
         // Typing into a non-field: click it first (search boxes behind a button), then type where focus lands.
         await clickAt(ctx, loc, {});
-        const g = await clearFocused(ctx, step); if (g) return g;
+        await checkpoint(ctx, { focus: true }, textKinds(step.value));
         if (!isGecko) await cdp.type(ctx.tabId, step.value);
         else await content(ctx.tabId, loc.frameId, 'type', { target: { selector: ':focus' }, value: step.value });
       } else await typeInto(ctx, loc, step.value, step.clear, step.trusted, step.at);
@@ -352,7 +434,7 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
       return ok(`pressed ${step.keys} in ${what}`);
     }
     case 'clear': {
-      if (!isGecko) { await content(ctx.tabId, loc.frameId, 'selectAll', { target: loc.target }); await cdp.press(ctx.tabId, 'Backspace'); }
+      if (!isGecko) { await content(ctx.tabId, loc.frameId, 'selectAll', { target: loc.target }); await checkpoint(ctx, { focus: true }, ['text']); await cdp.press(ctx.tabId, 'Backspace'); }
       else await content(ctx.tabId, loc.frameId, 'clear', { target: loc.target });
       return ok(`cleared ${what}`);
     }
@@ -407,7 +489,7 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
 
 export async function act(ctx: ActContext, steps: Step[]) {
   const results: StepResult[] = [];
-  const gen = S.stopGen;
+  const gen = ctx.gen = S.stopGen;
   // Only in a tab that is this agent's: a number that came to mean another tab must never reach the user's page.
   if (S.agentTabs.get(ctx.tabId) !== ctx.session) throw new Error('this tab is not yours (any more); call tabs');
   await content(ctx.tabId, 0, 'mode', { agent: true, risk: S.risk }).catch(() => {});
@@ -418,9 +500,7 @@ export async function act(ctx: ActContext, steps: Step[]) {
       while (S.paused && !ctx.signal?.aborted && S.stopGen === gen) await sleep(200);
       if (ctx.signal?.aborted || S.stopGen !== gen) { results.push({ do: step.do, ok: false, gate: 'stopped', note: 'stopped by the user' }); break; }
       let r: StepResult;
-      // The card is the user's to answer: while it's up, no step runs under it.
-      if (S.overlays.get(ctx.tabId)?.mode === 'waiting') { results.push({ do: step.do, ok: false, error: 'sutradhar is waiting for the user in this tab; wait for their answer' }); break; }
-      try { r = await runStep(ctx, step); } catch (e) { r = { do: step.do, ok: false, error: (e as Error).message }; }
+      try { r = await runStep(ctx, step); } catch (e) { r = failed(step.do, e); }
       results.push(r);
       if (!r.ok) break;
     }

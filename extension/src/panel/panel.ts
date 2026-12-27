@@ -71,7 +71,7 @@ async function refresh() {
   const rb = $('record') as HTMLButtonElement;
   rb.hidden = !sessions.length && !st.recording;
   rb.textContent = st.recording ? '■ Stop recording' : '● Record a replay';
-  ($('resume') as HTMLButtonElement).hidden = !sessions.some((s: any) => s.stopped);
+  ($('resume') as HTMLButtonElement).hidden = !st.stopped && !sessions.some((s: any) => s.stopped);
 
   const log = $('log');
   log.innerHTML = '';

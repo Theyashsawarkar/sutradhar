@@ -4,7 +4,7 @@
 import { initTRPC } from '@trpc/server';
 import { z } from 'zod';
 import { Step } from '../../../packages/protocol/src/schemas.ts';
-import { act, showActing } from './act.ts';
+import { act, showActing, clearInput } from './act.ts';
 import { rules, setRules } from './netrules.ts';
 import * as cdp from './cdp.ts';
 import { content, ext, frames, isGecko, navs, S, sleep, splitRef, waitLoad, type NetEntry } from './state.ts';
@@ -196,6 +196,9 @@ export const browserRouter = t.router({
       .query(async ({ input }) => screenshot(input)),
     act: p.input(z.object({ tab: z.number(), session: z.string(), why: z.string().optional(), steps: z.array(Step) }))
       .mutation(async ({ input, signal }) => act({ tabId: input.tab, session: input.session, why: input.why, signal }, input.steps)),
+    /** The checkpoint for the real mouse and keyboard: null, or why not. */
+    clearInput: p.input(z.object({ tab: z.number(), session: z.string(), why: z.string().optional(), action: z.string(), x: z.number().optional(), y: z.number().optional(), keys: z.string().optional(), text: z.string().optional() }))
+      .mutation(async ({ input, signal }) => clearInput({ tabId: input.tab, session: input.session, why: input.why, signal }, input)),
     eval: p.input(z.object({ tab: z.number(), code: z.string(), frame: z.number().optional() }))
       .mutation(async ({ input }) => {
         if (!isGecko && !input.frame) return { value: await cdp.evaluate(input.tab, input.code), world: 'page' };
@@ -310,6 +313,11 @@ export const browserRouter = t.router({
       return true;
     }),
     acting: p.input(z.object({ tab: z.number(), session: z.string(), on: z.boolean() })).mutation(async ({ input }) => { await showActing(input.tab, input.session, input.on); return true; }),
+    /** Takes away every waiting card whose gate isn't in `open`. */
+    clearCards: p.input(z.object({ open: z.array(z.string()) })).mutation(async ({ input }) => {
+      for (const [tab, st] of [...S.overlays]) if (st.mode === 'waiting' && !input.open.includes(st.id)) await unmark(tab);
+      return true;
+    }),
     stop: p.mutation(async () => {
       S.stopGen++;
       for (const [tab] of S.overlays) await content(tab, 0, 'overlay', { mode: 'idle' }).catch(() => {});

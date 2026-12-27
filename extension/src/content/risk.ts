@@ -56,6 +56,7 @@ export function stepRisk(kind: string, el: Element | undefined, cfg: RiskConfig)
     const name = (nameOf(target) || nameOf(el)).toLowerCase().slice(0, 120);
     const clickable = /button|link|clickable|menuitem|option|checkbox|tab/.test(role) || target !== el || el.localName === 'input';
     if (clickable && name) {
+      const what = describe(target);   // the button, whichever part of it was hit
       if (new RegExp(cfg.handoffWords, 'i').test(name)) return { level: 'handoff', reason: `"${name}" moves money, buys something or removes an account`, what };
       // A submit inside a form holding card/OTP fields with something in them.
       const form = (target as HTMLButtonElement).form ?? target.closest('form');
@@ -64,6 +65,26 @@ export function stepRisk(kind: string, el: Element | undefined, cfg: RiskConfig)
     }
   }
   return { level: 'none', what };
+}
+
+/** What a key is about to do: write, press what has the focus, or (Enter in a field) submit its form. */
+export type KeyKind = 'text' | 'space' | 'enter';
+
+/** Risk of a key arriving at `el`. Enter in a form's field presses its submit button, so that is what's judged. */
+export function keyRisk(key: KeyKind, el: Element | undefined, cfg: RiskConfig): Risk {
+  if (!el) return pageRisk(cfg);
+  const writes = stepRisk('type', el, cfg);
+  if (writes.level === 'handoff' || key === 'text') return writes;
+  const input = el as HTMLInputElement;
+  const pressed = el.localName === 'input' && ['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file'].includes(input.type);
+  const field = !pressed && (/^(input|textarea|select)$/.test(el.localName) || (el as HTMLElement).isContentEditable);
+  if (key === 'space') return field ? writes : stepRisk('click', el, cfg);
+  if (!field) return stepRisk('click', el, cfg);
+  if (el.localName === 'textarea' || (el as HTMLElement).isContentEditable || !input.form) return writes;
+  const form = input.form;
+  const button = [...Array.from(form.elements), ...Array.from(form.querySelectorAll('input[type=image]'))].find(isSubmit);
+  if (button) return stepRisk('click', button, cfg);
+  return formHasPayment(form) ? { level: 'handoff', reason: 'this form holds card or payment details', what: describe(el) } : writes;
 }
 
 function isSubmit(el: Element) {

@@ -12,8 +12,9 @@ import { openGate, settle, settleFor } from './gates.ts';
 import * as os from './osinput.ts';
 import { D, log, readLog, sweepTabs } from './state.ts';
 import { browserProc, t } from './trpc.ts';
+import { nameFor } from './names.ts';
 import { dropRun, forgetTab, runOfTab } from './tabs.ts';
-import { handback, pause, resume, stopAll, takeover } from './control.ts';
+import { stopHolds, handback, pause, resume, stopAll, takeover } from './control.ts';
 import { recorder, startRecording, stopRecording, workingTab } from './record.ts';
 import type { BrowserRouter, PageGeometry } from '../../../extension/src/background/router.ts';
 import type { TRPCClient } from '@trpc/client';
@@ -34,10 +35,7 @@ export const hubRouter = t.router({
     if (ctx.conn.role === 'agent') throw new TRPCError({ code: 'FORBIDDEN', message: 'an agent connection cannot become a browser' });
     // Zen tells extensions it is Firefox; the host saw the real executable.
     if (ctx.conn.exe && /zen/i.test(ctx.conn.exe) && input.kind !== 'zen') input = { ...input, kind: 'zen', name: 'Zen' };
-    let id: string = input.kind;
-    // A name stays with its profile, also while that one is away: "chrome" must not come to mean the other accounts.
-    const others = [...[...D.browsers.values()].map((b) => ({ id: b.id, profile: b.hello.profile })), ...[...D.gone].map(([id, g]) => ({ id, profile: g.profile }))];
-    for (let n = 2; others.some((b) => b.id === id && b.profile !== input.profile); n++) id = `${input.kind}-${n}`;
+    const id = nameFor(input.profile, input.kind, [...D.browsers.values()].filter((b) => b.hello.profile !== input.profile).map((b) => b.id));
     const { client, cancelAll } = clients.get(ctx.conn.id)!;
     ctx.conn.role = 'browser';
     // Chrome runs every profile in one process, and each has its own tabs and accounts.
@@ -55,6 +53,8 @@ export const hubRouter = t.router({
     const cfg = loadConfig();
     // Both ways: an extension still paused from before this daemon started would wait for a hand-back nobody can give.
     void client.ui.paused.mutate({ paused: takeover.paused }).catch(() => {});
+    // A card nobody waits on any more (the link dropped while it was up) would keep its tab blocked.
+    void client.ui.clearCards.mutate({ open: [...D.gates.keys()] }).catch(() => {});
     // The same browser, its extension updated or restarted: tell it again whose tabs are whose (it only finds those in its group).
     for (const s of D.sessions.values()) for (const tab of s.tabs) if (runOfTab(tab) === run) void client.tabs.claim.mutate({ tab, session: s.id, lent: s.lent.has(tab) }).catch(() => {});
     // Tabs left by agents that ended while this browser was away (or before a daemon restart) go now.
@@ -84,7 +84,6 @@ export const hubRouter = t.router({
   gate: browserProc.input(z.object({
     tab: z.number(), session: z.string(), url: z.string(), kind: z.enum(['handoff', 'approve']),
     reason: z.string(), what: z.string().optional(), step: z.string(), why: z.string().optional(),
-    label: z.string().optional(),   // from an older extension; not used
     frame: z.number().optional(),
   })).mutation(async ({ input, ctx }) => {
     if (input.kind === 'approve') {
@@ -119,6 +118,7 @@ export const hubRouter = t.router({
 
   state: browserProc.query(() => ({
     paused: takeover.paused,
+    stopped: stopHolds(),
     recording: !!recorder.current,
     sessions: [...D.sessions.values()].map((s) => ({ id: s.id, name: s.name, browser: s.browserId, tabs: [...s.tabs], stopped: s.stopped, started: s.started })),
     gates: [...D.gates.values()].map(({ resolve: _r, ...g }) => g),
@@ -181,7 +181,7 @@ function handoffTitle(reason: string, step: string) {
 }
 
 /** One OS-level action in a tab's window; coordinates are the page's viewport pixels. */
-export async function osAct(browserId: string, tab: number, a: { noFocus?: boolean; action: string; x?: number; y?: number; x2?: number; y2?: number; button?: string; count?: number; keys?: string; text?: string; direction?: 'up' | 'down'; relative?: 'viewport' | 'window' | 'screen' }): Promise<string> {
+export async function osAct(browserId: string, tab: number, a: { /** From the os_input tool: whose, for the page's own check (a page step has passed it already). */ agent?: { session: string; why?: string }; noFocus?: boolean; action: string; x?: number; y?: number; x2?: number; y2?: number; button?: string; count?: number; keys?: string; text?: string; direction?: 'up' | 'down'; relative?: 'viewport' | 'window' | 'screen' }): Promise<string> {
   const b = D.browsers.get(browserId);
   if (!b) throw new TRPCError({ code: 'NOT_FOUND', message: `browser ${browserId} is not connected` });
   // Keys for the browser's own dialog (a file picker it opened) go to that dialog.
@@ -190,8 +190,10 @@ export async function osAct(browserId: string, tab: number, a: { noFocus?: boole
     await os.typeText(a.text ?? ''); return `typed ${a.text?.length ?? 0} characters into the browser's dialog`;
   }
   const g: PageGeometry | null = await b.client.page.geometry.query({ tab }).catch(() => null);
-  // Agents work in background tabs: there the mouse and keys would land in the user's tab in front.
-  if (g && !g.active) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'this tab is not in front, so real input would land in the tab that is; bring it forward with tab_focus first (only if the user is fine with that)' });
+  // Agents work in background tabs: there the mouse and keys would land in the user's tab in front. (Asked of the
+  // browser, not of the page: some pages can't be read.)
+  const front = (await b.client.tabs.get.query({ tab }).catch(() => null))?.active;
+  if (!front) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'this tab is not in front, so real input would land in the tab that is; bring it forward with tab_focus first (only if the user is fine with that)' });
   // The user's own card is theirs to press.
   if ([...D.gates.values()].some((x) => x.tab === tab)) throw new TRPCError({ code: 'FORBIDDEN', message: 'sutradhar is waiting for the user in this tab' });
   const title = g?.tabTitle ?? '';
@@ -202,20 +204,40 @@ export async function osAct(browserId: string, tab: number, a: { noFocus?: boole
   const scale = await os.outputScale(w as never);
   const at = (x?: number, y?: number): { x: number; y: number } => {
     if (x === undefined || y === undefined) throw new TRPCError({ code: 'BAD_REQUEST', message: 'x and y are needed' });
-    if (a.relative === 'screen') return { x, y };
+    const r = (w as any).rect;
+    if (a.relative === 'screen') {
+      if (x < r.x || y < r.y || x >= r.x + r.width || y >= r.y + r.height) throw new TRPCError({ code: 'FORBIDDEN', message: 'that point is outside the browser window' });
+      return { x, y };
+    }
     if (!g) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'cannot read the page geometry; use relative="screen" or "window"' });
     const p = os.toScreen(w as never, g as never, x, y, a.relative === 'window' ? 'window' : 'viewport', scale);
     if (process.env.SUTRADHAR_DEBUG) console.error('osinput', JSON.stringify({ x, y, p, g, rect: (w as any).rect, window_rect: (w as any).window_rect, app: (w as any).app_id, name: (w as any).name }));
     return p;
   };
+  // What it would press in the page is judged there, as for every other step: pay buttons and passwords are the user's.
+  const clear = async (p?: { x: number; y: number }) => {
+    if (!a.agent) return;
+    let at = {};
+    if (p) {
+      if (!g) return;   // a page no script runs in, or the browser's own interface
+      const o = os.toScreen(w as never, g as never, 0, 0, 'viewport', scale), f = (g.dpr || 1) / (scale || 1);
+      const v = { x: (p.x - o.x) / f, y: (p.y - o.y) / f };
+      if (v.x < 0 || v.y < 0 || v.x >= g.innerWidth || v.y >= g.innerHeight) return;   // the browser's own menus and bars
+      at = v;
+    }
+    const no = await b.client.page.clearInput.mutate({ tab, session: a.agent.session, why: a.agent.why, action: a.action, keys: a.keys, text: a.text, ...at })
+      .catch((e: Error) => { if (/No procedure found/i.test(e.message)) return null; throw e; });   // an extension before 0.1.15
+    if (no) throw new TRPCError({ code: 'FORBIDDEN', message: no });
+    if (!(await os.isFocused(w as never))) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'the browser window is not in front any more' });
+  };
   switch (a.action) {
     case 'focus': return 'focused';
     case 'move': { const p = at(a.x, a.y); await os.pointer(p); return `pointer at ${p.x},${p.y}`; }
-    case 'click': { const p = at(a.x, a.y); await os.click(p, a.button ?? 'left', a.count ?? 1); return `clicked at ${p.x},${p.y}`; }
-    case 'drag': { const p = at(a.x, a.y), q = at(a.x2, a.y2); await os.drag(p, q); return 'dragged'; }
+    case 'click': { const p = at(a.x, a.y); await clear(p); await os.click(p, a.button ?? 'left', a.count ?? 1); return `clicked at ${p.x},${p.y}`; }
+    case 'drag': { const p = at(a.x, a.y), q = at(a.x2, a.y2); await clear(p); await os.drag(p, q); return 'dragged'; }
     case 'wheel': { const p = at(a.x, a.y); await os.wheel(p, a.direction ?? 'down', a.count ?? 3); return 'scrolled'; }
-    case 'key': await os.keys(a.keys ?? ''); return `pressed ${a.keys}`;
-    case 'type': await os.typeText(a.text ?? ''); return `typed ${a.text?.length ?? 0} characters`;
+    case 'key': await clear(); await os.keys(a.keys ?? ''); return `pressed ${a.keys}`;
+    case 'type': await clear(); await os.typeText(a.text ?? ''); return `typed ${a.text?.length ?? 0} characters`;
   }
   throw new TRPCError({ code: 'BAD_REQUEST', message: `unknown action ${a.action}` });
 }

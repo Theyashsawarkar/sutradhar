@@ -56,6 +56,8 @@ describe('one browser, however many ask', () => {
     put('13', '/usr/bin/zenity', '--info'); put('14', '/opt/zen/zen-bin', '-contentproc', '-childID', '1');
     put('15', '/opt/code/chrome_crashpad_handler', '--no-rate-limit'); put('16', '/opt/google/chrome/chrome', '--type=renderer');
     expect([isRunning('zen', proc), isRunning('chrome', proc)]).toEqual([false, false]);
+    put('18', '/usr/lib/chromium/chromium --type=zygote'); expect(isRunning('chromium', proc)).toBe(false);
+    put('19', '/usr/lib/chromium/chromium --ozone-platform=wayland https://a.example/'); expect(isRunning('chromium', proc)).toBe(true);
     put('17', '/opt/microsoft/msedge/msedge'); expect(isRunning('edge', proc)).toBe(true);
     put('12', '/opt/zen/zen-bin'); expect(isRunning('zen', proc)).toBe(true); expect(isRunning('chrome', proc)).toBe(false);
     expect(browserKind('zen-browser.desktop')).toBe('zen'); expect(browserKind('google-chrome.desktop')).toBe('chrome'); expect(browserKind('')).toBe('');

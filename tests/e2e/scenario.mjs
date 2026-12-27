@@ -215,12 +215,28 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     await refused([{ do: 'focus', selector: '#pw' }, { do: 'press', keys: 'h' }], 'a key into a focused password field');
     await refused([{ do: 'type', selector: 'label:nth-of-type(2)', value: 'hunter2' }], "typing on a password field's label");
     await refused([{ do: 'select', selector: '#coupon', value: 'Pay now' }], 'a pay button picked as an "option"');
+    await refused([{ do: 'type', selector: '#paybtn', value: 'x' }], 'typing on the pay button');
+    await refused([{ do: 'upload', selector: '#paybtn', paths: [join(ROOT, 'tests/fixtures/upload.txt')] }], 'uploading through the pay button');
+    await refused([{ do: 'press', selector: '#coupon', keys: 'Enter' }], "Enter in a field of the pay button's form");
+    await refused([{ do: 'type', selector: '#coupon', value: 'A', submit: true }], 'typing with submit');
+    await refused([{ do: 'type', selector: '#coupon', value: 'A\n' }], 'a newline typed into it');
+    await refused([{ do: 'fill', fields: [{ selector: '#coupon', value: 'B\n' }] }], 'a newline in a fill');
+    const held = await act([{ do: 'focus', selector: '#paybtn' }, { do: 'press', selector: 'h1', keys: 'Enter' }]);
+    assert.ok(/handoff-declined/.test(held) || engine === 'gecko', `a key aimed at what can't take it: ${held}`);
+    await act([{ do: 'focus', selector: '#pw' }, { do: 'press', selector: 'h1', keys: 'h' }]).catch(() => {});
+    assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#pw').value.length" }), '0');
     assert.match(await page(), /not paid/);
     // Moving around needs nobody.
     assert.doesNotMatch(await act([{ do: 'focus', selector: '#paybtn' }, { do: 'press', keys: 'Tab' }]), /handoff|FAILED/);
     await c.navigate.mutate({ url: site.url + '/pay-embedded.html' });
     const at = JSON.parse(await c.eval_js.mutate({ why: 'test', code: "(()=>{const f=document.querySelector('#gateway');const r=f.getBoundingClientRect();const b=f.contentDocument.querySelector('#paybtn').getBoundingClientRect();return {x:Math.round(r.left+7+b.left+b.width/2),y:Math.round(r.top+7+b.top+b.height/2)}})()" }));
     await refused([{ do: 'click', ...at }], 'a point on the pay button in an embedded page');
+    await c.navigate.mutate({ url: site.url + '/pay-framed.html' });
+    await refused([{ do: 'click', selector: '#button' }], 'a frame that is one pay button, by selector');
+    await refused([{ do: 'click', x: 200, y: 260 }], 'the same, drawn twice as big');
+    assert.match(await act([{ do: 'click', selector: '#turned' }]), /can't see what is there/);
+    assert.doesNotMatch(await c.eval_js.mutate({ why: 'test', code: "[...document.querySelectorAll('iframe')].map((f)=>f.contentDocument.title).join()" }), /paid/);
+    await c.navigate.mutate({ url: site.url + '/pay-embedded.html' });
     // While a card is up, the agent can't answer it.
     sb.setAnswer(null);
     const waiting = c.handoff.mutate({ task: 'Log in', timeoutMinutes: 0.1 });
@@ -228,6 +244,14 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     for (const query of ['Done', 'I Won’t', 'Allow']) assert.equal(await c.find.query({ query }), 'nothing matched');
     assert.match(await act([{ do: 'click', text: 'Shop' }]), /waiting for the user/);
     assert.match(await waiting, /^timeout/);
+    // Nor in the middle of a long step that began before it: its last clicks land where the card's buttons are.
+    await c.navigate.mutate({ url: site.url + '/' });
+    const spots = []; for (let y = 560; y < 900; y += 24) for (let x = 900; x < 1270; x += 40) spots.push({ x, y, value: true });
+    const long = act([{ do: 'fill', fields: [...Array.from({ length: 80 }, () => ({ selector: '#name', value: 'some words' })), ...spots] }]);
+    await new Promise((r) => setTimeout(r, 200));
+    const card = c.handoff.mutate({ task: 'Log in', timeoutMinutes: 0.1 });
+    assert.match(await long, /waiting for the user/);
+    assert.match(await card, /^timeout/);
   });
 
   await only(t, 'a click that must happen once does, also when it leaves the page', async () => {

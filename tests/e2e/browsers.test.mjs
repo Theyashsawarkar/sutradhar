@@ -41,7 +41,7 @@ async function browser(sb, { kind = 'zen', pid = 100, start = '1', tabs = [[12, 
       find: p.input(any).query(() => [{ ref: 'e7', what: 'button' }]),
       screenshot: p.input(any).query(() => ({ data: '', mime: 'image/png' })),
     }),
-    ui: t.router({ show: p.input(any).mutation(() => true), stop: p.mutation(() => true), paused: p.input(any).mutation(({ input }) => { st.paused = input.paused; return true; }), acting: p.input(any).mutation(() => true) }),
+    ui: t.router({ clearCards: p.input(any).mutation(({ input }) => { st.openCards = input.open; return true; }), show: p.input(any).mutation(() => true), stop: p.mutation(() => true), paused: p.input(any).mutation(({ input }) => { st.paused = input.paused; return true; }), acting: p.input(any).mutation(() => true) }),
     data: t.router({ history: p.input(any).query(async () => { while (st.hang && !st.gone) await sleep(20); return []; }), cookies: p.input(any).query(() => [{ name: 'sid', value: 'secret' }]) }),
   });
   const sock = await open(sb);
@@ -285,4 +285,48 @@ test('a paused extension is told when the daemon it comes back to is not paused'
   const { sb } = await setup(t);
   const zen = await browser(sb); await until(() => zen.st.paused !== undefined, 2000, 'the state of Pause');
   assert.equal(zen.st.paused, false);
+});
+
+test('Stop also stops what was still waiting: for a hand-back, or for its browser', async (t) => {
+  const { sb } = await setup(t);
+  const zen = await browser(sb), a = await agent(sb), tab = await a.open('https://a.example/'), m = await admin(sb);
+  await m.pause.mutate();
+  const waiting = [a.click(tab), a.c.tab_open.mutate({ url: 'https://b.example/' })].map((x) => x.then(() => 'ran', (e) => e.message));
+  await sleep(200); await m.stop.mutate({});
+  for (const x of await Promise.all(waiting)) assert.match(x, /stopped by the user/);
+  await m.resume.mutate(); await zen.quit();
+  const late = a.click(tab).then(() => 'ran', (e) => e.message); await sleep(200); await m.stop.mutate({});
+  await browser(sb, { state: zen.st });
+  assert.match(await late, /stopped by the user/);
+  assert.deepEqual([zen.st.acts, zen.st.tabs.size], [[], 2]);
+});
+
+test("home's own profile is away: not its other profile instead", async (t) => {
+  const { sb } = await setup(t, { SUTRADHAR_BROWSER: 'chrome' });
+  const work = await browser(sb, { kind: 'chrome', profile: 'work' }), home = await browser(sb, { kind: 'chrome', profile: 'home' });
+  await work.quit(); const a = await agent(sb);
+  await assert.rejects(a.open('https://a.example/'), /user's own \(chrome\)/);
+  assert.equal(home.st.tabs.size, 1);
+});
+
+test('a command-line call that is killed takes its card along, and keeps its tabs', async (t) => {
+  const { sb } = await setup(t);
+  await browser(sb); const a = await agent(sb, 'cli', 'k1'), tab = await a.open('https://a.example/');
+  void a.c.handoff.mutate({ tab, task: 'Log in' }).catch(() => {});
+  await until(() => bar(sb) === 'waiting', 3000, 'the card'); a.quit();
+  await until(() => bar(sb) !== 'waiting', 3000, 'the card to go');
+  const again = await agent(sb, 'cli', 'k1'); assert.equal(again.id, a.id); await again.click(tab);
+});
+
+test('names stay with their profiles over a daemon restart, whichever connects first', async (t) => {
+  const { sb, restart } = await setup(t, { SUTRADHAR_BROWSER: 'chrome' });
+  const chrome = (profile, state) => browser(sb, { kind: 'chrome', pid: 200, profile, state });
+  const work = await chrome('work'), home = await chrome('home');
+  await restart(); await chrome('home', home.st);
+  const a = await agent(sb); await assert.rejects(a.open('https://a.example/'), /user's own \(chrome\)/);
+  await chrome('work', work.st); await a.open('https://a.example/');
+  assert.deepEqual([work.st.tabs.size, home.st.tabs.size], [2, 1]);
+  // a reinstalled extension is a new profile that never was open beside the old one: still home
+  const { sb: sb2, restart: again } = await setup(t); const one = await browser(sb2, { profile: 'old' }); await one.quit(); await again();
+  const two = await browser(sb2, { profile: 'new' }); await (await agent(sb2)).open('https://a.example/'); assert.equal(two.st.tabs.size, 2);
 });

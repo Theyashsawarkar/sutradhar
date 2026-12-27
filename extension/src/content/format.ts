@@ -14,6 +14,7 @@ function brief(v: unknown, left: { n: number }, depth: number): string {
   if (typeof v === 'string') { left.n -= v.length + 2; return JSON.stringify(v.slice(0, 2000)); }
   if (v === null || typeof v !== 'object') { left.n -= 6; return String(v); }
   if (v instanceof Date) { left.n -= 26; return JSON.stringify(v); }
+  if (ArrayBuffer.isView(v)) { left.n -= 20; return `${v.constructor?.name ?? 'binary'}(${v.byteLength} bytes)`; }
   if (depth > 5) return '…';
   const out: string[] = [];
   if (Array.isArray(v)) {

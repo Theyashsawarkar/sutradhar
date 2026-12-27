@@ -5,6 +5,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { loadConfig } from './config.ts';
+import { surelyOther } from './names.ts';
 import { D, type BrowserConn } from './state.ts';
 
 const run = promisify(execFile);
@@ -36,7 +37,9 @@ export async function homeBrowser(): Promise<BrowserConn | undefined> {
   if (!name) return all[0];
   // Browsers without a kind of their own say they're the one they're made from, or "other".
   const kinds = { librewolf: ['firefox', 'other'], floorp: ['firefox', 'other'], waterfox: ['firefox', 'other'], vivaldi: ['chrome', 'chromium', 'other'], opera: ['chrome', 'chromium', 'other'] }[name] ?? [name];
-  return all.find((b) => b.id === name) ?? all.find((b) => kinds.includes(b.hello.kind));
+  const it = all.find((b) => b.id === name);
+  // Another profile of the same browser has other accounts: not home. (One that never was open beside it may be home itself, its extension reinstalled.)
+  return it ?? all.find((b) => kinds.includes(b.hello.kind) && !surelyOther(b.id, name));
 }
 
 export async function noHome(): Promise<string> {

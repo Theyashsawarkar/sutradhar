@@ -31,8 +31,9 @@ export function resume() {
 
 /** A new session is stopped too for ten minutes after Stop, and as long as anyone keeps trying: reconnecting is no way around it. */
 const STOP_HOLDS_MS = 10 * 60000;
+export const stopHolds = () => D.stoppedAt > 0 && Date.now() - D.stoppedAt < STOP_HOLDS_MS;
 export function stillStopped() {
-  if (!D.stoppedAt || Date.now() - D.stoppedAt > STOP_HOLDS_MS) return false;
+  if (!stopHolds()) return false;
   D.stoppedAt = Date.now();
   return true;
 }

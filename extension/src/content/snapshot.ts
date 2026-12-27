@@ -4,7 +4,7 @@
 import {
   allElements, deepQueryAll, describe, elementForRef, hasBox, INTERACTIVE, isVisible, looksClickable, nameOf, refFor,
   renderedChildren, roleOf, statesOf, textOf, valueOf,
-  shadowOf,
+  ours, shadowOf,
 } from './dom.ts';
 
 export interface SnapshotOptions {
@@ -208,6 +208,7 @@ export function locate(t: { ref?: string; selector?: string; text?: string; x?: 
     let el = document.elementFromPoint(t.x, t.y) ?? undefined;
     // Into open/closed shadow roots.
     while (el) {
+      if (ours(el)) throw new Error("that point is on sutradhar's own card or pill, which is only the user's to press");
       const sr: any = shadowOf(el);
       const inner = sr?.elementFromPoint?.(t.x, t.y);
       if (!inner || inner === el) break;

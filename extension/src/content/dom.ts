@@ -50,7 +50,7 @@ export function renderedChildren(node: Element | ShadowRoot | Document): Node[] 
 }
 
 /** sutradhar's own card and pointer: never an agent's to find or press. */
-const ours = (el: Element) => el.localName === 'sutradhar-overlay' || el.localName === 'sutradhar-pointer';
+export const ours = (el: Element) => el.localName === 'sutradhar-overlay' || el.localName === 'sutradhar-pointer';
 
 /** Every element, including those inside open and closed shadow roots. */
 export function* allElements(root: Document | ShadowRoot | Element): Generator<Element> {

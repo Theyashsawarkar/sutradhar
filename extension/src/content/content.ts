@@ -7,7 +7,7 @@ import {
   armFiles, scrollPoint, fileInputFor, filesTaken, focusEnd, focusStart, prepare, scroll, selectAllIn, selectOption, synthClear, synthClick, synthDrag, synthHover, synthKey,
   synthType, target, upload, waitFor,
 } from './actions.ts';
-import { DEFAULT_RISK, stepRisk, type RiskConfig } from './risk.ts';
+import { DEFAULT_RISK, keyRisk, stepRisk, type KeyKind, type RiskConfig } from './risk.ts';
 import { caption, cursorPos, keyChip, moveCursor, noteStepTarget, restCursor, setOverlay } from './overlay.ts';
 import { hookFirefoxPage, listenForErrors, listenToMainWorld, state } from './hooks.ts';
 import { describe, shadowOf } from './dom.ts';
@@ -47,15 +47,26 @@ function start() {
     text: (a) => pageMarkdown(a?.maxChars, a?.all),
     find: (a) => find(a.query, a),
     prepare: (a) => prepare(a.target, a.kind, risk, a.force),
-    /** What the keyboard would act on here: the focused element, however deep, and its risk. */
-    active: () => {
-      let el = document.activeElement;
-      for (let inner; el && (inner = (shadowOf(el) as any)?.activeElement); ) el = inner;
-      if (!el || el === document.body) return null;
-      if (/^i?frame$/.test(el.localName)) return { iframe: true };
-      noteStepTarget(el);
-      return { what: describe(el), risk: stepRisk('press', el, risk) };
+    /**
+     * What a click or a key would really reach here, right now, and its risk: at a point, on an element, or whatever
+     * has the focus. An embedded page is answered with where it is (`frame`), for the caller to ask inside it.
+     */
+    judge: (a: { x?: number; y?: number; target?: any; keys?: KeyKind[] }) => {
+      let el: Element | null | undefined;
+      if (a.x !== undefined) el = locate({ x: a.x, y: a.y });
+      else if (a.target) el = target(a.target);
+      else {
+        el = document.activeElement;
+        for (let inner; el && (inner = (shadowOf(el) as any)?.activeElement); ) el = inner;
+        if (el === document.body) el = undefined;
+      }
+      if (el && /^i?frame$/.test(el.localName)) return { frame: frameSlot(el as HTMLIFrameElement) };
+      if (el) noteStepTarget(el);
+      const risks = a.keys ? a.keys.map((k) => keyRisk(k, el ?? undefined, risk)) : [stepRisk('click', el ?? undefined, risk)];
+      const r = risks.find((x) => x.level === 'handoff') ?? risks.find((x) => x.level === 'approve') ?? risks[0];
+      return { what: r.what ?? (el ? describe(el) : 'the page'), risk: r };
     },
+    slot: (a) => frameSlot(target(a.target) as HTMLIFrameElement),
     risk: (a) => prepare(a.target, a.kind, risk, true).then((p) => p.risk).catch(() => ({ level: 'none' })),
     click: (a) => { const p = locate(a.target)!; synthClick(p ?? target(a.target), a.x, a.y, a.button, a.count, a.modifiers); return true; },
     hover: (a) => { synthHover(target(a.target), a.x, a.y); return true; },
@@ -118,10 +129,21 @@ function frameOffset(src: string, index?: number) {
   if (!f && index !== undefined) f = frames[index];
   if (!f && frames.length === 1) f = frames[0];
   if (!f) return null;
-  const r = f.getBoundingClientRect();
-  const cs = getComputedStyle(f);
+  return frameSlot(f).off;
+}
+
+/** An embedded page's place: its size, and how its viewport's pixels become this one's (null: turned or skewed, no saying). */
+function frameSlot(f: HTMLIFrameElement) {
+  const r = f.getBoundingClientRect(), cs = getComputedStyle(f), px = parseFloat;
+  let plain = true;
+  for (let e: Element | null = f; e; e = e.parentElement ?? (e.getRootNode() as ShadowRoot).host ?? null) {
+    const c = getComputedStyle(e);
+    if (c.rotate && c.rotate !== 'none') plain = false;
+    if (c.transform !== 'none') { const m = new DOMMatrixReadOnly(c.transform); if (!m.is2D || Math.abs(m.b) > 1e-6 || Math.abs(m.c) > 1e-6 || m.a <= 0 || m.d <= 0) plain = false; }
+  }
+  const sx = f.offsetWidth ? r.width / f.offsetWidth : 1, sy = f.offsetHeight ? r.height / f.offsetHeight : 1;
   return {
-    x: r.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft),
-    y: r.top + parseFloat(cs.borderTopWidth) + parseFloat(cs.paddingTop),
+    src: f.src, width: f.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight), height: f.clientHeight - px(cs.paddingTop) - px(cs.paddingBottom),
+    off: plain ? { x: r.left + (f.clientLeft + px(cs.paddingLeft)) * sx, y: r.top + (f.clientTop + px(cs.paddingTop)) * sy, sx, sy } : null,
   };
 }

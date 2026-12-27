@@ -33,7 +33,7 @@ export function sessionFor(ctx: Ctx, name?: string): Session {
   if (!s) {
     const base = (name || 'agent').replace(/[^\w.-]/g, '').slice(0, 24) || 'agent';
     const id = `${base}#${D.tag}.${++D.seq}`;
-    s = { id, name: base, tabs: new Set(), lent: new Set(), started: Date.now(), stopped: stillStopped(), calls: new Set(), cwd: ctx.conn.cwd };
+    s = { id, name: base, tabs: new Set(), lent: new Set(), started: Date.now(), stopped: stillStopped(), calls: new Set(), links: new Set([ctx.conn.id]), cwd: ctx.conn.cwd };
     D.sessions.set(id, s);
     ctx.conn.sessionId = id;
     log({ session: id, event: 'session-start' });
@@ -150,6 +150,8 @@ async function call<T>(s: Session, tool: string, detail: Record<string, unknown>
   try {
     // While the user has taken over, a call waits (it doesn't fail) until they hand back.
     await whileUserHasControl(ac.signal);
+    // Stop may have come while this waited, here or for its browser: then it never starts.
+    if (ac.signal.aborted || s.stopped) { ac.abort(); throw new Error('stopped'); }
     const work = fn(ac.signal);
     const r = await Promise.race([work, new Promise<never>((_ok, stop) => {
       ac.signal.addEventListener('abort', () => stop(new Error('stopped')), { once: true });
@@ -193,7 +195,9 @@ async function onceOnly(b: BrowserConn, tab: number, steps: any[]): Promise<any[
   return Promise.all(steps.map(async (x) => {
     if (x.do !== 'click' || !x.once) return x;
     const { selector, text, x: _x, y: _y, ...rest } = x;
-    const ref = x.ref ?? ((selector ?? text) ? (await b.client.page.find.query({ tab, query: selector ?? text, limit: 1 }))[0]?.ref : undefined);
+    // find reads a selector as one only when it looks like one; a bare "a" would be searched for as text.
+    const query = selector === undefined ? text : /^[#.\[]|^[a-z]+[#.\[:]/i.test(selector) ? selector : undefined;
+    const ref = x.ref ?? (query ? (await b.client.page.find.query({ tab, query, limit: 1 }))[0]?.ref : undefined);
     if (!ref) throw fail('PRECONDITION_FAILED', `${b.hello.name}'s sutradhar extension (${b.hello.extension}) is too old to promise one click only: update it, or click by ref`);
     return { ...rest, ref, trusted: false };
   }));
@@ -215,7 +219,7 @@ export const agentRouter = t.router({
       // A keyed session (the CLI's) outlives its connection: the next call with the same key picks it up, tabs and all.
       if (input.key) {
         const old = [...D.sessions.values()].find((x) => x.key === input.key);
-        if (old) { ctx.conn.sessionId = old.id; old.detachedAt = undefined; old.cwd = ctx.conn.cwd ?? old.cwd; return old.id; }
+        if (old) { ctx.conn.sessionId = old.id; old.links.add(ctx.conn.id); old.detachedAt = undefined; old.cwd = ctx.conn.cwd ?? old.cwd; return old.id; }
       }
       const s = sessionFor(ctx, input.name);
       // The MCP client's own name (clientInfo), shown beside the session's.
@@ -285,6 +289,8 @@ export const agentRouter = t.router({
       if (s.tabs.has(input.tab)) { current(s, input.tab); return `tab ${input.tab} is already yours: ${info.title}`; }
       if (info.agent && D.sessions.has(info.agent)) throw fail('FORBIDDEN', `tab ${input.tab} belongs to another agent (${info.agent})`);
       await approve(s, b, input.tab, `Let ${s.name} use this tab`, info.title, input.why);
+      const now = await b.client.tabs.get.query({ tab: input.tab });   // another agent may have asked for it meanwhile
+      if (now.agent && now.agent !== s.id && D.sessions.has(now.agent)) throw fail('FORBIDDEN', `tab ${input.tab} went to another agent (${now.agent})`);
       s.tabs.add(input.tab); s.lent.add(input.tab); current(s, input.tab);
       await b.client.tabs.claim.mutate({ tab: input.tab, session: s.id, lent: true });
       return `tab ${input.tab} is yours to use: ${info.title}`;
@@ -431,7 +437,7 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
       const fmt = (d: any) => `${d.id} ${d.state} ${d.filename || d.url} ${d.bytes ?? ''}${d.error ? ' ' + d.error : ''}`;
       if (input.action === 'list') return (await b.client.downloads.list.query({ limit: 20 })).map(fmt).join('\n') || 'no downloads';
       if (input.action === 'start') { if (!input.url) throw new TRPCError({ code: 'BAD_REQUEST', message: 'url needed' }); const r = await b.client.downloads.start.mutate({ url: input.url }); return `started download ${r.id}`; }
-      if (input.action === 'wait') return fmt(await b.client.downloads.wait.query({ id: input.id, timeout: input.timeout }));
+      if (input.action === 'wait') return fmt(await b.client.downloads.wait.query({ id: input.id, timeout: input.timeout ?? 60000 }));
       let path = input.path && here(s, input.path);
       if (!path) { const [d] = await b.client.downloads.list.query({ limit: 1 }); path = input.id ? (await b.client.downloads.list.query({ limit: 50 })).find((x: any) => x.id === input.id)?.filename : d?.filename; }
       if (!path) throw new TRPCError({ code: 'NOT_FOUND', message: 'no such download' });
@@ -542,7 +548,7 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
       await approve(s, b, tab, 'Use your mouse and keyboard', input.steps.map((x) => x.do + (x.keys ? ` ${x.keys}` : x.text ? ` "${x.text.slice(0, 30)}"` : x.x !== undefined ? ` ${x.x},${x.y}` : '')).join(', '), input.why);
       const out: string[] = [];
-      for (const st of input.steps) out.push(await call(s, 'os_input', { tab, do: st.do }, () => osAct(b.id, tab, { ...st, action: st.do })));
+      for (const st of input.steps) out.push(await call(s, 'os_input', { tab, do: st.do }, () => osAct(b.id, tab, { ...st, action: st.do, agent: { session: s.id, why: input.why } }), 0));
       return out.join('\n');
     }),
 

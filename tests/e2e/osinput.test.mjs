@@ -43,6 +43,14 @@ test('real mouse and keyboard in Zen', { timeout: 120000, skip: !nested ? 'run t
   assert.doesNotMatch(r, /FAILED/, r);
   assert.match(await c.page_text.query({ all: true }), /state:Ravi/);
 
+  // The real keyboard is no way around the handoff either.
+  await c.navigate.mutate({ url: site.url + '/pay.html' });
+  await c.act.mutate({ steps: [{ do: 'focus', selector: '#paybtn' }] });
+  sb.setAnswer('declined');
+  await assert.rejects(c.os_input.mutate({ why: 'test', steps: [{ do: 'key', keys: 'Return' }] }), /the user declined/);
+  assert.match(await c.page_text.query({ all: true }), /not paid/);
+  await c.navigate.mutate({ url: site.url + '/' });
+
   // The browser's own address bar, which no extension can script (the user allows it).
   sb.setAnswer('approved');
   r = await c.os_input.mutate({ why: 'test', steps: [{ do: 'key', keys: 'Control+l' }, { do: 'type', text: site.url + '/page2.html' }, { do: 'key', keys: 'Return' }] });

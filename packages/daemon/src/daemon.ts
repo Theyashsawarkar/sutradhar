@@ -75,7 +75,7 @@ let connSeq = 0;
 
 /** How long a browser may take to answer. act has its own limit, which also counts cards and Pause (agent-router's call()). */
 function browserLimit(path: string, input: any): number {
-  if (path === 'page.act') return 0;
+  if (path === 'page.act' || path === 'page.clearInput') return 0;
   if (path === 'page.pdf') return 5 * 60000;   // Firefox and Zen show the user a save dialog
   return LIMIT_MS + (Number(input?.timeout) || 0);
 }
@@ -109,6 +109,9 @@ function attach(send: (f: Frame) => void) {
       if (s && s.key) {
         // A CLI session waits for its next call; it ends after 30 idle minutes.
         s.detachedAt = Date.now();
+        s.links.delete(conn.id);
+        // Nobody is left to hear the answer (Ctrl+C on `sutradhar call`): what it was doing ends too.
+        if (!s.links.size) { for (const ac of s.calls) ac.abort(); settleFor({ session: s.id }); }
       } else if (s) {
         for (const ac of s.calls) ac.abort();
         D.sessions.delete(conn.sessionId);

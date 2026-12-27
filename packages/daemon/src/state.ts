@@ -31,6 +31,8 @@ export interface Session {
   /** Set when the user pressed Stop after this session started. */
   stopped: boolean;
   calls: Set<AbortController>;
+  /** The connections it's used through: several for a CLI session, one after another or at once. */
+  links: Set<number>;
   /** The agent's working directory, for relative paths it passes. */
   cwd?: string;
   /** The MCP client's name from its initialize (clientInfo), e.g. claude-code. */
