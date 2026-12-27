@@ -200,7 +200,7 @@ export const browserRouter = t.router({
     act: p.input(z.object({ tab: z.number(), session: z.string(), why: z.string().optional(), steps: z.array(Step) }))
       .mutation(async ({ input, signal }) => act({ tabId: input.tab, session: input.session, why: input.why, signal }, input.steps)),
     /** The checkpoint for the real mouse and keyboard: null, or why not. */
-    clearInput: p.input(z.object({ tab: z.number(), session: z.string(), why: z.string().optional(), action: z.string(), x: z.number().optional(), y: z.number().optional(), keys: z.string().optional(), text: z.string().optional() }))
+    clearInput: p.input(z.object({ tab: z.number(), session: z.string(), why: z.string().optional(), action: z.string(), x: z.number().optional(), y: z.number().optional(), count: z.number().optional(), keys: z.string().optional(), text: z.string().optional() }))
       .mutation(async ({ input, signal }) => clearInput({ tabId: input.tab, session: input.session, why: input.why, signal }, input)),
     eval: p.input(z.object({ tab: z.number(), code: z.string(), frame: z.number().optional() }))
       .mutation(async ({ input }) => {

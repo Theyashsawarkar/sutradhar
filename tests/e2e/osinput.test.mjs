@@ -38,6 +38,11 @@ test('real mouse and keyboard in Zen', { timeout: 120000, skip: !nested ? 'run t
   assert.doesNotMatch(r, /FAILED/, r);
   await until(async () => /\btrusted\b/.test(await c.page_text.query({ all: true })), 5000, 'trusted click').catch((e) => { console.log(d.stderr()); throw e; });
 
+  // A real double click is one, checked twice.
+  await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#trusted').addEventListener('dblclick', () => { document.title = 'doubled'; })" });
+  assert.doesNotMatch(await c.act.mutate({ steps: [{ do: 'click', selector: '#trusted', trusted: true, count: 2 }] }), /FAILED/);
+  await until(async () => /doubled/.test(await c.tabs.query({})), 5000, 'the double click');
+
   // Real typing.
   r = await c.act.mutate({ steps: [{ do: 'type', selector: '#name', value: 'Ravi', trusted: true }] });
   assert.doesNotMatch(r, /FAILED/, r);
@@ -47,6 +52,10 @@ test('real mouse and keyboard in Zen', { timeout: 120000, skip: !nested ? 'run t
   await c.navigate.mutate({ url: site.url + '/pay.html' });
   await c.act.mutate({ steps: [{ do: 'focus', selector: '#paybtn' }] });
   sb.setAnswer('declined');
+  // Tab and Enter typed as text go to the next control, as they would for you.
+  await c.act.mutate({ steps: [{ do: 'focus', selector: '#coupon' }] });
+  await assert.rejects(c.os_input.mutate({ why: 'test', steps: [{ do: 'type', text: 'A\t\n' }] }), /the user declined/);
+  await c.act.mutate({ steps: [{ do: 'focus', selector: '#paybtn' }] });
   await assert.rejects(c.os_input.mutate({ why: 'test', steps: [{ do: 'key', keys: 'Return' }] }), /the user declined/);
   assert.match(await c.page_text.query({ all: true }), /not paid/);
   await c.navigate.mutate({ url: site.url + '/' });

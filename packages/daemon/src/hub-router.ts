@@ -216,12 +216,12 @@ export async function osAct(browserId: string, tab: number, a: { /** From the os
     return p;
   };
   // What it would press in the page is judged there, as for every other step: pay buttons and passwords are the user's.
-  const clear = async (p?: { x: number; y: number }) => {
+  const clear = async (p?: { x: number; y: number }, text = a.text) => {
     if (!a.agent) return;
     let at = {};
     if (p) {
       if (!g) {   // unread: fine for the browser's own pages, where no script runs and nobody pays
-        if (/^(https?|file):/.test(it.url) && !/^https:\/\/(addons\.mozilla\.org|chromewebstore\.google\.com|chrome\.google\.com\/webstore)\//.test(it.url)) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: "can't read the page to see what is there; try again when it has loaded" });
+        if (/^(https?|file):/.test(it.url) && !/^https:\/\/(addons\.mozilla\.org|chromewebstore\.google\.com|chrome\.google\.com\/webstore)\//.test(it.url)) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: "can't read the page to see what is there: it is still loading, or the browser closes this site to extensions (then the step is the user's, see handoff)" });
         return;
       }
       const o = os.toScreen(w as never, g as never, 0, 0, 'viewport', scale), f = (g.dpr || 1) / (scale || 1);
@@ -229,7 +229,7 @@ export async function osAct(browserId: string, tab: number, a: { /** From the os
       if (v.x < 0 || v.y < 0 || v.x >= g.innerWidth || v.y >= g.innerHeight) return;   // the browser's own menus and bars
       at = v;
     }
-    const no = await b.client.page.clearInput.mutate({ tab, session: a.agent.session, why: a.agent.why, action: a.action, keys: a.keys, text: a.text, ...at })
+    const no = await b.client.page.clearInput.mutate({ tab, session: a.agent.session, why: a.agent.why, action: a.action, count: a.count, keys: a.keys, text, ...at })
       .catch((e: Error) => { if (/No procedure found/i.test(e.message)) return null; throw e; });   // an extension before 0.1.15
     if (no) throw new TRPCError({ code: 'FORBIDDEN', message: no });
     if (!(await os.isFocused(w as never))) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'the browser window is not in front any more' });
@@ -241,7 +241,8 @@ export async function osAct(browserId: string, tab: number, a: { /** From the os
     case 'drag': { const p = at(a.x, a.y), q = at(a.x2, a.y2); await clear(p); await os.drag(p, q); return 'dragged'; }
     case 'wheel': { const p = at(a.x, a.y); await os.wheel(p, a.direction ?? 'down', a.count ?? 3); return 'scrolled'; }
     case 'key': await clear(); await os.keys(a.keys ?? ''); return `pressed ${a.keys}`;
-    case 'type': await clear(); await os.typeText(a.text ?? ''); return `typed ${a.text?.length ?? 0} characters`;
+    // Tab moves on and Enter presses: each part is looked at where it lands.
+    case 'type': for (const part of (a.text ?? '').match(/[^\t\r\n]+|[\t\r\n]/g) ?? []) { if (part !== '\t') await clear(undefined, part); await os.typeText(part); } return `typed ${a.text?.length ?? 0} characters`;
   }
   throw new TRPCError({ code: 'BAD_REQUEST', message: `unknown action ${a.action}` });
 }

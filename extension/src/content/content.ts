@@ -15,12 +15,22 @@ import { deepActive, describe, holdsPage } from './dom.ts';
 declare const chrome: any;
 const ext: any = (globalThis as any).browser ?? chrome;
 
-if (!(window as any).__sutradharContent) {
-  (window as any).__sutradharContent = true;
-  start();
+/** Tokens the page around this one handed it, newest last (see hosts). */
+const tokens: string[] = [];
+function onToken(e: MessageEvent) {
+  const t = (e.data as { sutradharFrame?: unknown } | null)?.sutradharFrame;
+  if (typeof t !== 'string') return;
+  e.stopImmediatePropagation();
+  tokens.push(t); if (tokens.length > 50) tokens.shift();
 }
+/** Again whenever asked: a page that rewrites itself (document.open, as old editors do) loses its listeners. */
+const listen = () => addEventListener('message', onToken, true);
+/** Which element a token went to, to send it once more. */
+const handed = new Map<string, WeakRef<HTMLIFrameElement>>();
+const hand = (token: string) => { try { handed.get(token)?.deref()?.contentWindow?.postMessage({ sutradharFrame: token }, '*'); } catch { /* holds none */ } };
 
 function start() {
+  listen();
   let risk: RiskConfig = DEFAULT_RISK;
   let stopFlag = 0;
   let mutations = 0;
@@ -45,6 +55,7 @@ function start() {
   const refuse = (r: Risk) => { if (r.level === 'handoff') throw new Error(`the page changed: this would now press ${r.what ?? 'something'}, which only the user does`); };
   const mine = (el: Element) => refuse(stepRisk('click', el, risk));
 
+  let reached = false;
   const ops: Record<string, (a: any) => unknown> = {
     ping: () => ({ url: location.href, top: window.top === window }),
     mode: (a) => { state.agent = !!a.agent; if (a.risk) risk = a.risk; return true; },
@@ -59,7 +70,7 @@ function start() {
     judge: (a: { x?: number; y?: number; target?: any; px?: number; py?: number; keys?: KeyKind[] }) => {
       if (a.x !== undefined) makeWay(a.x, a.y!);
       const el = a.x !== undefined ? locate({ x: a.x, y: a.y }) : a.target ? target(a.target) : deepActive();
-      if (el && holdsPage(el)) return { frame: frameSlot(el) };
+      if (el && holdsPage(el)) return { frame: hosts(el)[0] };
       if (el) noteStepTarget(el);
       // A synthetic click on an element presses what is under the point in it.
       const all = el && a.px !== undefined ? [...new Set([el, pressedBy(el, a.px, a.py!)])] : [el];
@@ -71,10 +82,26 @@ function start() {
     checked: (a) => {
       const el = target(a.target), c = ((el as HTMLLabelElement).control ?? el) as HTMLInputElement;
       const native = c.localName === 'input' && /^(checkbox|radio)$/.test(c.type);
-      return { native, on: native ? c.checked : c.getAttribute('aria-checked') === 'true' };
+      // `watch`: note whether a click reaches it from here on.
+      if (a.watch) { reached = false; c.addEventListener('click', () => { reached = true; }, { once: true, capture: true }); }
+      return { native, reached, on: native ? c.checked : c.getAttribute('aria-checked') === 'true' };
+    },
+    /** For a real double click, which can't wait for a check in between: a later press that became the user's is swallowed here. */
+    guardClicks: () => {
+      let first = true;
+      const guard = (e: Event) => {
+        if (!e.isTrusted) return;
+        const el = e.composedPath()[0];
+        if (!first && el instanceof Element && stepRisk('click', el, risk).level === 'handoff') { e.preventDefault(); e.stopImmediatePropagation(); }
+        if (e.type === 'click') first = false;
+      };
+      const kinds = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'];
+      for (const k of kinds) addEventListener(k, guard, true);
+      setTimeout(() => { for (const k of kinds) removeEventListener(k, guard, true); }, 3000);
+      return true;
     },
     pressControl: (a) => { const el = target(a.target), c = ((el as HTMLLabelElement).control ?? el) as HTMLElement; mine(c); c.click(); return true; },
-    slot: (a) => frameSlot(target(a.target)),
+    slot: (a) => hosts(target(a.target))[0],
     risk: (a) => prepare(a.target, a.kind, risk, true).then((p) => p.risk).catch(() => ({ level: 'none' })),
     click: (a) => { const p = locate(a.target)!; synthClick(p ?? target(a.target), a.x, a.y, a.button, a.count, a.modifiers, mine); return true; },
     hover: (a) => { synthHover(target(a.target), a.x, a.y); return true; },
@@ -100,7 +127,9 @@ function start() {
     wait: async (a) => { const mine = stopFlag; return waitFor(a, () => stopFlag !== mine); },
     stop: () => { stopFlag++; return true; },
     changes: () => mutations,
-    frameOffset: (a) => frameOffset(a.src, a.index),
+    hosts: () => hosts(),
+    token: () => { listen(); return tokens; },
+    handAgain: (a) => { for (const t of a.tokens) hand(t); return true; },
     iframes: () => Array.from(document.querySelectorAll('iframe,frame')).map((f) => (f as HTMLIFrameElement).src),
     geometry: () => ({ innerScreenX: (window as any).mozInnerScreenX, innerScreenY: (window as any).mozInnerScreenY, screenX, screenY, innerWidth, innerHeight, outerWidth, outerHeight, dpr: devicePixelRatio, title: document.title,
       scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight, scrollX, scrollY }),
@@ -134,14 +163,20 @@ function start() {
   });
 }
 
-/** Where a child frame's viewport sits inside this frame's viewport. */
-function frameOffset(src: string, index?: number) {
-  const frames = Array.from(document.querySelectorAll('iframe,frame,object,embed')) as HTMLIFrameElement[];
-  let f = frames.find((x) => x.src === src);
-  if (!f && index !== undefined) f = frames[index];
-  if (!f && frames.length === 1) f = frames[0];
-  if (!f) return null;
-  return frameSlot(f).off;
+/**
+ * Every element here that may hold a page, with its place. The browser names frames but not which element holds
+ * which, so each is handed a token of its own, that the page in it can give back (`token`). Only sutradhar's own
+ * listener ever sees it.
+ */
+function hosts(only?: Element) {
+  const all = only ? [only] : Array.from(document.querySelectorAll('iframe,frame,object,embed'));
+  return all.map((el) => {
+    const token = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    handed.set(token, new WeakRef(el as HTMLIFrameElement));
+    if (handed.size > 500) handed.delete(handed.keys().next().value!);
+    hand(token);
+    return { ...frameSlot(el), token };
+  });
 }
 
 /** An embedded page's place: its size, and how its viewport's pixels become this one's (null: turned or skewed, no saying). */
@@ -159,4 +194,10 @@ function frameSlot(el: Element) {
     src: f.src || (f as any).data || '', width: f.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight), height: f.clientHeight - px(cs.paddingTop) - px(cs.paddingBottom),
     off: plain ? { x: r.left + (f.clientLeft + px(cs.paddingLeft)) * sx, y: r.top + (f.clientTop + px(cs.paddingTop)) * sy, sx, sy } : null,
   };
+}
+
+// Last: everything above is defined by now.
+if (!(window as any).__sutradharContent) {
+  (window as any).__sutradharContent = true;
+  start();
 }

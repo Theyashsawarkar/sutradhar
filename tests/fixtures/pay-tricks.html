@@ -4,8 +4,16 @@
 <button id="twice" style="display:block;width:200px;height:40px">Continue</button>
 <form id="f"><label>Card number <input id="c1"></label><input id="note"><button>Continue</button></form>
 <object id="obj" data="pay-one.html" type="text/html" width="300" height="60"></object>
+<div id="d1" onclick="say('PAID')">Pay now</div><div id="d2" tabindex="0">Pay now</div>
+<div id="d3"><p><span id="s3">Place order</span></p></div><a id="d4">Buy now</a><ul><li id="d5" onclick="say('PAID')">Delete account</li></ul>
+<div id="d6" style="cursor:pointer"><img id="i6" alt="Pay now" width="80" height="30" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>"></div>
+<label for="snd"><a id="d7" href="#x" onclick="say('PAID')">Pay now</a></label><button id="snd">Send</button>
+<p id="prose" onclick="say('read')">Pay now is a phrase that some shops write in a longer text like this one</p>
+<div id="card" style="cursor:pointer" onclick="say('card')"><b>Blue shoes</b> <i>in all sizes, buy now and pay later, free returns for thirty days</i></div>
+<form id="twofa"><label>Security code <input name="code"></label><button id="next">Continue</button></form>
 <input id="off" disabled><p id="said">nothing</p>
 <label id="cbl"><input id="cb" type="checkbox" style="opacity:0;position:absolute;pointer-events:none"> <span>Remember me</span></label>
+<input id="slow" type="checkbox"><i id="sent">0</i>
 <iframe id="ed" width="300" height="60"></iframe>
 <button id="corner" style="position:fixed;right:20px;bottom:20px;width:260px;height:50px" onclick="say('corner')">Next page</button>
 <script>
@@ -13,5 +21,11 @@ const say = (x) => { document.getElementById('said').textContent = x; };
 for (const b of document.querySelectorAll('.pay')) b.onclick = () => say('PAID');
 document.getElementById('twice').onclick = (e) => { if (e.target.textContent === 'Pay now') say('PAID'); e.target.textContent = 'Pay now'; };
 document.getElementById('f').onsubmit = (e) => { e.preventDefault(); say('PAID'); };
+// a switch that turns only when its server has answered
+let on = false; const slow = document.getElementById('slow'), sent = document.getElementById('sent');
+slow.onclick = (e) => { e.preventDefault(); sent.textContent = +sent.textContent + 1; setTimeout(() => { on = !on; slow.checked = on; }, 400); };
+for (const id of ['d2', 'd3', 'd4', 'd6']) document.getElementById(id).addEventListener('click', () => say('PAID'));
+document.getElementById('d2').onkeydown = (e) => { if (e.key === 'Enter') say('PAID'); };
+document.getElementById('twofa').onsubmit = (e) => { e.preventDefault(); say('signed in'); };
 const d = document.getElementById('ed').contentDocument; d.open(); d.write('<body contenteditable>'); d.close();
 </script></body></html>

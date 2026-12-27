@@ -98,7 +98,8 @@ export function createPeer<Remote extends AnyTRPCRouter, Ctx = unknown>(opts: Pe
         waiting.delete(id);
         clearTimeout(timer);
         op.signal?.removeEventListener('abort', onAbort);
-        observer.error(clientError({ code: 'BAD_REQUEST', message: (e as Error)?.message ?? String(e) }));
+        const code = (e as { code?: unknown })?.code;
+        observer.error(clientError({ code: typeof code === 'string' ? code : 'BAD_REQUEST', message: (e as Error)?.message ?? String(e) }));
       }
       const ms = waiting.has(id) && opts.limit?.(op.path, op.input);
       const sent = Date.now(), still = opts.stoodStill?.() ?? 0;

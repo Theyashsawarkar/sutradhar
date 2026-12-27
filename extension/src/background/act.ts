@@ -30,31 +30,52 @@ class Held extends Error { constructor(readonly result: StepResult) { super(resu
 const failed = (step: Step['do'], e: unknown): StepResult => (e instanceof Held ? e.result : { do: step, ok: false, error: (e as Error).message });
 
 interface Origin { x: number; y: number; sx: number; sy: number }
-interface Slot { src: string; width: number; height: number; off: Origin | null }
+interface Slot { token: string; src: string; width: number; height: number; off: Origin | null }
 
 /** Where frame `frameId`'s viewport starts in the tab's top viewport, and its scale there. */
 async function frameOrigin(tabId: number, frameId: number): Promise<Origin | null> {
   if (frameId === 0) return { x: 0, y: 0, sx: 1, sy: 1 };
-  const all = await frames(tabId);
-  const me = all.find((f) => f.frameId === frameId);
-  if (!me) return null;
-  const siblings = all.filter((f) => f.parentFrameId === me.parentFrameId).sort((a, b) => a.frameId - b.frameId);
-  const parent = await frameOrigin(tabId, me.parentFrameId);
-  if (!parent) return null;
-  const off = await content<Origin | null>(tabId, me.parentFrameId, 'frameOffset', { src: me.url, index: siblings.indexOf(me) }).catch(() => null);
+  const me = (await frames(tabId)).find((f) => f.frameId === frameId);
+  const parent = me && (await frameOrigin(tabId, me.parentFrameId));
+  if (!me || !parent) return null;
+  const slots = await content<Slot[]>(tabId, me.parentFrameId, 'hosts').catch(() => [] as Slot[]);
+  const off = (await holds(tabId, frameId, me.parentFrameId, slots) ?? await looksLike(tabId, me, slots))?.off;
   if (!off) return null;
   return { x: parent.x + off.x * parent.sx, y: parent.y + off.y * parent.sy, sx: parent.sx * off.sx, sy: parent.sy * off.sy };
 }
 
-/** The frames an `<iframe>` in `parent` may be: those of its size, its own address first. (The browser doesn't say which.) */
-async function framesAt(tabId: number, parent: number, slot: Slot) {
-  const out: { frameId: number; url: string }[] = [];
-  for (const f of await frames(tabId)) {
-    if (f.parentFrameId !== parent) continue;
-    const g = await content<{ innerWidth: number; innerHeight: number }>(tabId, f.frameId, 'geometry').catch(() => null);
-    if (g && Math.abs(g.innerWidth - slot.width) <= 1 && Math.abs(g.innerHeight - slot.height) <= 1) out.push(f);
+/** The element (of `slots`) that holds this frame: the one whose token it was handed. */
+async function holds(tabId: number, frameId: number, parent: number, slots: Slot[]): Promise<Slot | undefined> {
+  for (let i = 0; i < 4 && slots.length; i++) {
+    const mine = await content<string[]>(tabId, frameId, 'token').catch(() => [] as string[]);
+    const slot = slots.find((x) => mine.includes(x.token));
+    if (slot) return slot;
+    if (i === 0) await content(tabId, parent, 'handAgain', { tokens: slots.map((x) => x.token) }).catch(() => {});
+    await sleep(15);   // a message to another page takes a moment
   }
-  return out.sort((a, b) => Number(b.url === slot.src) - Number(a.url === slot.src));
+  return undefined;
+}
+/** Without a token (a page that rewrote itself lost its listener): by address, then size, and only when that leaves one. */
+async function looksLike(tabId: number, f: { frameId: number; url: string }, slots: Slot[]): Promise<Slot | undefined> {
+  const byUrl = slots.filter((x) => x.src === f.url);
+  if (byUrl.length === 1) return byUrl[0];
+  const g = await content<{ innerWidth: number; innerHeight: number }>(tabId, f.frameId, 'geometry').catch(() => null);
+  const fits = g ? slots.filter((x) => Math.abs(g.innerWidth - x.width) <= 1 && Math.abs(g.innerHeight - x.height) <= 1) : [];
+  return fits.length === 1 ? fits[0] : undefined;
+}
+
+/** The frame an `<iframe>` in `parent` holds; when nothing says for sure, all it may be. */
+async function framesAt(tabId: number, parent: number, slot: Slot) {
+  const kids = (await frames(tabId)).filter((f) => f.parentFrameId === parent);
+  const tokens = async (f: { frameId: number }) => (await content<string[]>(tabId, f.frameId, 'token').catch(() => [] as string[]));
+  for (let i = 0; i < 4 && kids.length; i++) {
+    for (const f of kids) if ((await tokens(f)).includes(slot.token)) return [f];
+    if (i === 0) await content(tabId, parent, 'handAgain', { tokens: [slot.token] }).catch(() => {});
+    await sleep(15);
+  }
+  const out: typeof kids = [];
+  for (const f of kids) if (await looksLike(tabId, f, [slot])) out.push(f);
+  return out;
 }
 const inside = (at: { x: number; y: number }, o: Origin) => ({ x: (at.x - o.x) / o.sx, y: (at.y - o.y) / o.sy });
 const unseen = () => new Error("can't see what is there in the embedded page, so it isn't pressed; use a ref from inside the frame (f3:e7), or hand the step to the user");
@@ -113,10 +134,13 @@ function keyKinds(chord: string): KeyKind[] {
 const textKinds = (text: string): KeyKind[] => ['text', ...(text.includes(' ') ? ['space' as const] : []), ...(/[\n\r]/.test(text) ? ['enter' as const] : [])];
 
 /** The same checkpoint for the real mouse and keyboard (the os_input tool). null: go ahead. */
-export async function clearInput(ctx: ActContext, a: { action: string; x?: number; y?: number; keys?: string; text?: string }): Promise<string | null> {
+export async function clearInput(ctx: ActContext, a: { action: string; x?: number; y?: number; count?: number; keys?: string; text?: string }): Promise<string | null> {
   ctx.step = { do: a.action === 'click' || a.action === 'drag' ? 'click' : 'press' } as Step;
   try {
-    if (a.x !== undefined && a.y !== undefined) await checkpoint(ctx, { point: { x: a.x, y: a.y } });
+    if (a.x !== undefined && a.y !== undefined) {
+      const j = await checkpoint(ctx, { point: { x: a.x, y: a.y } });
+      if ((a.count ?? 1) > 1) await content(ctx.tabId, j.frameId, 'guardClicks');
+    }
     else if (a.action === 'type') await checkpoint(ctx, { focus: true }, textKinds(a.text ?? ''));
     else if (a.action === 'key' && keyKinds(a.keys ?? '').length) await checkpoint(ctx, { focus: true }, keyKinds(a.keys!));
     else free(ctx);
@@ -250,7 +274,11 @@ async function clickAt(ctx: ActContext, loc: Located, step: { button?: 'left' | 
     return '';
   }
   await checkpoint(ctx, { frameId: loc.frameId, target: loc.target, px: loc.p.x, py: loc.p.y });
-  const realClick = async () => { for (let i = 0; i < count; i++) { await checkpoint(ctx, there); await osInput(ctx, { action: 'click', x: loc.gx, y: loc.gy, button, count: 1, modifiers: mods }); } };
+  const realClick = async () => {
+    const j = await checkpoint(ctx, there);
+    if (count > 1) await content(ctx.tabId, j.frameId, 'guardClicks');
+    await osInput(ctx, { action: 'click', x: loc.gx, y: loc.gy, button, count, modifiers: mods });
+  };
   // Firefox's popup blocker drops synthetic clicks on new-tab links: open it as the click would.
   if (isGecko && loc.p.href && button === 'left' && (loc.p.newTab || mods.includes('Control')) && !step.trusted) {
     await ext.tabs.create({ url: loc.p.href, openerTabId: ctx.tabId, active: false });
@@ -288,7 +316,11 @@ async function typeInto(ctx: ActContext, loc: Located, value: string, clear?: bo
     await checkpoint(ctx, { focus: true }, textKinds(value));
     await osInput(ctx, { action: 'focus' });
     if (clear) await osInput(ctx, { action: 'key', keys: 'BackSpace' });
-    await osInput(ctx, { action: 'type', text: value });
+    // The real keyboard's Tab moves on, and Enter presses: each is looked at where it lands.
+    for (const part of value.match(/[^\t\r\n]+|[\t\r\n]/g) ?? []) {
+      if (part !== '\t') await checkpoint(ctx, { focus: true }, textKinds(part));
+      await osInput(ctx, { action: 'type', text: part });
+    }
     return;
   }
   await checkpoint(ctx, { frameId: loc.frameId, target: loc.target }, textKinds(value));
@@ -472,11 +504,14 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
     case 'check': {
       const want = step.checked ?? true;
       if (loc.p.checked === want) return ok(`${what} was already ${want ? 'checked' : 'unchecked'}`);
+      const now = (watch = false) => content<{ native: boolean; reached: boolean; on: boolean }>(ctx.tabId, loc.frameId, 'checked', { target: loc.target, watch }).catch(() => null);
+      await now(true);
       await clickAt(ctx, loc, step);
-      const now = () => content<{ native: boolean; on: boolean }>(ctx.tabId, loc.frameId, 'checked', { target: loc.target }).catch(() => null);
       let is = await now();
-      if (is?.native && is.on !== want) { await checkpoint(ctx, { frameId: loc.frameId, target: loc.target }); await content(ctx.tabId, loc.frameId, 'pressControl', { target: loc.target }); is = await now(); }
-      if (is?.native && is.on !== want) throw new Error(`${what} was clicked, but it is still ${is.on ? 'checked' : 'unchecked'}`);
+      // Pressed again only if the click never got there: some switches turn only once their server has answered.
+      if (is?.native && is.on !== want && !is.reached) { await checkpoint(ctx, { frameId: loc.frameId, target: loc.target }); await content(ctx.tabId, loc.frameId, 'pressControl', { target: loc.target }); is = await now(); }
+      for (let i = 0; i < 20 && is?.native && is.on !== want; i++) { await sleep(50); is = await now(); }
+      if (is?.native && is.on !== want) throw new Error(`${what} was clicked, but it is still ${is.on ? 'checked' : 'unchecked'} (the page may take longer, or refuse): look before you click it again`);
       return ok(`${want ? 'checked' : 'unchecked'} ${what}`);
     }
     case 'upload': {

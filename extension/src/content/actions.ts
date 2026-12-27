@@ -174,7 +174,17 @@ export function synthClick(el: Element, x: number, y: number, button: 'left' | '
     mouse(t, 'mouseup', x, y, b, i, mods);
     if (b === 0) {
       // .click() runs the element's activation (links, checkboxes, submit) like a real click.
-      if (mods.length === 0 && i === 1 && typeof (t as HTMLElement).click === 'function') (t as HTMLElement).click();
+      if (mods.length === 0 && i === 1 && typeof (t as HTMLElement).click === 'function') {
+        // A label's control is clicked by the browser; where it isn't (Firefox, some hidden ones), it is here.
+        const control = (t.closest('label') as HTMLLabelElement | null)?.control;
+        let reached = !control || control.contains(t), refused = false;
+        const saw = () => { reached = true; }, end = (e: Event) => { refused = e.defaultPrevented; };
+        control?.addEventListener('click', saw, { once: true, capture: true });
+        addEventListener('click', end, { once: true });
+        (t as HTMLElement).click();
+        control?.removeEventListener('click', saw, true); removeEventListener('click', end);
+        if (!reached && !refused && t.closest('a[href],button') === null) { may(control!); control!.click(); }
+      }
       else mouse(t, 'click', x, y, b, i, mods);
     } else if (b === 1) mouse(t, 'auxclick', x, y, b, i, mods);
   }
@@ -183,7 +193,9 @@ export function synthClick(el: Element, x: number, y: number, button: 'left' | '
 }
 
 function focusable(el: Element): HTMLElement | null {
-  return (el.closest('a[href],button,input,select,textarea,[tabindex],[contenteditable=true],summary') as HTMLElement | null);
+  return (el.closest('a[href],button,input,select,textarea,[tabindex],[contenteditable]:not([contenteditable=false]),summary') as HTMLElement | null)
+    // The empty space of an editor page (an old rich text frame) is its body's.
+    ?? (document.designMode === 'on' || (el === document.documentElement && document.body?.isContentEditable) ? document.body : null);
 }
 
 // ------------------------------------------------------------------ typing
@@ -259,21 +271,25 @@ export async function synthType(el: Element, text: string, delay = 0, at: 'start
     }
     if (rich && ++sinceYield >= 40) { sinceYield = 0; await yieldTask(); }
     key(el, 'keydown', ch); key(el, 'keypress', ch);
-    // execCommand inserts like real typing: beforeinput/input fire and frameworks see it.
-    if (!document.execCommand('insertText', false, ch)) {
-      const i = el as HTMLInputElement;
-      if (el.localName === 'input' || el.localName === 'textarea') {
-        const start = i.selectionStart ?? i.value.length, end = i.selectionEnd ?? i.value.length;
-        nativeSetter(el)?.call(el, i.value.slice(0, start) + ch + i.value.slice(end));
-        try { i.setSelectionRange(start + 1, start + 1); } catch { /* */ }
-      } else (el as HTMLElement).textContent += ch;
-      el.dispatchEvent(new W.InputEvent('input', pageObj({ bubbles: true, data: ch, inputType: 'insertText' })));
-    }
+    insert(el, ch);
     key(el, 'keyup', ch);
     // A pace the user can follow in a visible tab; none in a hidden one, where timers are throttled to ~1/s.
     if (delay && !document.hidden) await sleep(delay);
   }
   el.dispatchEvent(new W.Event('change', pageObj({ bubbles: true })));
+}
+
+function insert(el: Element, ch: string) {
+  // execCommand inserts like real typing: beforeinput/input fire and frameworks see it.
+  if (!document.execCommand('insertText', false, ch)) {
+    const i = el as HTMLInputElement;
+    if (el.localName === 'input' || el.localName === 'textarea') {
+      const start = i.selectionStart ?? i.value.length, end = i.selectionEnd ?? i.value.length;
+      nativeSetter(el)?.call(el, i.value.slice(0, start) + ch + i.value.slice(end));
+      try { i.setSelectionRange(start + 1, start + 1); } catch { /* */ }
+    } else (el as HTMLElement).textContent += ch;
+    el.dispatchEvent(new W.InputEvent('input', pageObj({ bubbles: true, data: ch, inputType: 'insertText' })));
+  }
 }
 
 function key(el: Element, type: string, k: string, code?: string, mods: string[] = []) {
@@ -298,7 +314,9 @@ export function synthKey(el: Element | null, chord: string) {
       if (tag === 'input') { const f = (t as HTMLInputElement).form; if (f) f.requestSubmit(); }
       else if (tag === 'textarea' || (t as HTMLElement).isContentEditable) document.execCommand('insertParagraph') || document.execCommand('insertText', false, '\n');
       else if (tag === 'a' || tag === 'button' || tag === 'summary') (t as HTMLElement).click();
-    } else if (k === 'Backspace') document.execCommand('delete');
+    } else if ([...k].length === 1 && k !== ' ' && isEditable(t)) insert(t, k);
+    else if (k === ' ' && isEditable(t)) insert(t, ' ');
+    else if (k === 'Backspace') document.execCommand('delete');
     else if (k === 'Delete') document.execCommand('forwardDelete');
     else if (k === 'Tab') moveFocus(t, mods.includes('Shift') ? -1 : 1);
     else if (k === ' ' && (tag === 'button' || (tag === 'input' && ['checkbox', 'radio'].includes((t as HTMLInputElement).type)))) (t as HTMLElement).click();

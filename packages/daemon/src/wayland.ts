@@ -5,7 +5,7 @@
 
 import { createConnection, type Socket } from 'node:net';
 import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const BTN: Record<string, number> = { left: 0x110, right: 0x111, middle: 0x112 };
 
@@ -17,7 +17,9 @@ class Conn {
   globals: { name: number; iface: string; version: number }[] = [];
 
   async open() {
-    const dir = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.()}`;
+    // Never another desktop than sway's own: its socket names the folder both live in. (A test with a made-up sway
+    // once clicked on the real screen: the first display in /run/user was taken.)
+    const dir = process.env.SWAYSOCK ? dirname(process.env.SWAYSOCK) : process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.()}`;
     let display = process.env.WAYLAND_DISPLAY;
     if (!display) display = readdirSync(dir).filter((f) => /^wayland-\d+$/.test(f)).sort()[0];
     if (!display) throw new Error('no Wayland display');

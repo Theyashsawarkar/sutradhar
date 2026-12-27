@@ -270,15 +270,29 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     await never([{ do: 'focus', selector: '.pay' }, { do: 'type', selector: '#off', value: ' ', force: true }], 'a space typed at a field that is off');
     await never([{ do: 'click', selector: '#twice', count: 2 }], 'a button that turns into Pay between two clicks');
     await never([{ do: 'press', selector: '#note', keys: 'Enter' }], 'a card form whose card field only its label names');
+    for (const id of ['d1', 'd2', 's3', 'd4', 'd5', 'i6', 'd7']) assert.match(await never([{ do: 'click', selector: `#${id}` }], `a button that isn't a <button> (${id})`), /handoff-declined/);
+    await never([{ do: 'focus', selector: '#d2' }, { do: 'press', keys: 'Enter' }], 'Enter on one');
+    await act([{ do: 'click', selector: '#prose' }]); assert.match(await said(), /read/);
+    await act([{ do: 'click', selector: '#card' }]); assert.match(await said(), /card/);
+    await act([{ do: 'click', selector: '#next' }]); assert.match(await said(), /signed in/, 'a login code is not a card');
     await never([{ do: 'click', selector: '#obj' }], 'a page in an <object>');
     assert.notEqual(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#obj').contentDocument.title" }), '"paid"');
     // and what is nobody's to stop, works
     assert.doesNotMatch(await act([{ do: 'check', selector: '#cb' }]), /FAILED/);
     assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#cb').checked" }), 'true');
+    assert.doesNotMatch(await act([{ do: 'check', selector: '#slow' }]), /FAILED/);
+    assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#slow').checked + ',' + document.querySelector('#sent').textContent" }), '"true,1"');
     assert.doesNotMatch(await act([{ do: 'click', selector: '#corner' }]), /FAILED/, 'a button under the pill');
     assert.match(await said(), /corner/);
-    await act([{ do: 'click', selector: '#ed' }]);
-    assert.doesNotMatch(await act([{ do: 'press', keys: 'h' }]), /FAILED/);
+    const wrote = () => c.eval_js.mutate({ why: 'test', code: "document.querySelector('#ed').contentDocument.body.textContent" });
+    assert.doesNotMatch(await act([{ do: 'click', selector: '#ed' }, { do: 'press', keys: 'h' }]), /FAILED/); assert.match(await wrote(), /h/);
+    assert.doesNotMatch(await act([{ do: 'type', selector: '#ed', value: 'ello there' }]), /FAILED/); assert.match(await wrote(), /ello there/);
+    // frames that look the same are told apart
+    await c.navigate.mutate({ url: site.url + '/frames-alike.html' });
+    for (const name of ['Beta', 'Alpha']) {
+      const ref = /^(\S+)/.exec(await c.find.query({ query: name }))[1];
+      assert.doesNotMatch(await act([{ do: 'click', ref }]), /FAILED/); assert.match(await c.tabs.query({}), new RegExp(`pressed ${name}`));
+    }
     sb.setAnswer(null);
   });
 

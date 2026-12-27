@@ -19,7 +19,7 @@ import { runOfTab } from './tabs.ts';
 import { frame, recorder, startRecording, stopRecording } from './record.ts';
 import { addNote, formatNotes, readNotes, siteKey, writeNotes } from './notes.ts';
 import { paths } from './paths.ts';
-import { proceed, until } from './scope.ts';
+import { outside, proceed, until } from './scope.ts';
 import { D, log, readLog, type BrowserConn, type Session } from './state.ts';
 import { agentProc, t, type Ctx } from './trpc.ts';
 
@@ -305,8 +305,8 @@ export const agentRouter = t.router({
       await approve(s, b, input.tab, `Let ${s.name} use this tab`, info.title, input.why);
       const now = await b.client.tabs.get.query({ tab: input.tab });   // another agent may have asked for it meanwhile
       if (now.agent && now.agent !== s.id && D.sessions.has(now.agent)) throw fail('FORBIDDEN', `tab ${input.tab} went to another agent (${now.agent})`);
-      s.tabs.add(input.tab); s.lent.add(input.tab); current(s, input.tab);
       await b.client.tabs.claim.mutate({ tab: input.tab, session: s.id, lent: true });
+      s.tabs.add(input.tab); s.lent.add(input.tab); current(s, input.tab);
       return `tab ${input.tab} is yours to use: ${info.title}`;
     }),
 
@@ -322,7 +322,7 @@ export const agentRouter = t.router({
           const info = await b.client.tabs.navigate.mutate({ tab, url, action: input.action });
           // What earlier runs learned on this site comes with the page.
           return `${info.status === 'complete' ? 'loaded' : 'still loading'}: ${info.title} — ${info.url}${formatNotes(info.url)}`;
-        } finally { await b.client.ui.acting.mutate({ tab, session: s.id, on: false }).catch(() => {}); }
+        } finally { await outside(() => b.client.ui.acting.mutate({ tab, session: s.id, on: false })).catch(() => {}); }
       });
     }),
 

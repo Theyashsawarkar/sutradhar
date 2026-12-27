@@ -27,7 +27,7 @@ async function browser(sb, { kind = 'zen', pid = 100, start = '1', tabs = [[12, 
       get: p.input(any).query(({ input }) => info(input.tab)),
       open: p.input(any).mutation(({ input }) => { const id = st.next++; st.tabs.set(id, { url: input.url, agent: input.session }); return info(id); }),
       close: p.input(any).mutation(({ input }) => { info(input.tab); st.tabs.delete(input.tab); return 'closed'; }),
-      navigate: p.input(any).mutation(({ input }) => { info(input.tab); st.tabs.get(input.tab).url = input.url; return info(input.tab); }),
+      navigate: p.input(any).mutation(async ({ input }) => { while (st.hang && !st.gone) await sleep(20); info(input.tab); st.tabs.get(input.tab).url = input.url; return info(input.tab); }),
       claim: p.input(any).mutation(() => true),
       focus: p.input(any).mutation(({ input }) => { st.focused = input.tab; return info(input.tab); }),
       sweep: p.input(any).mutation(() => ({ closed: 0, returned: 0 })),
@@ -43,7 +43,7 @@ async function browser(sb, { kind = 'zen', pid = 100, start = '1', tabs = [[12, 
       find: p.input(any).query(() => [{ ref: 'e7', what: 'button' }]),
       screenshot: p.input(any).query(() => ({ data: '', mime: 'image/png' })),
     }),
-    ui: t.router({ clearCards: p.input(any).mutation(({ input }) => { st.openCards = input.open; return true; }), show: p.input(any).mutation(() => true), stop: p.mutation(() => true), paused: p.input(any).mutation(({ input }) => { st.paused = input.paused; return true; }), acting: p.input(any).mutation(() => true) }),
+    ui: t.router({ clearCards: p.input(any).mutation(({ input }) => { st.openCards = input.open; return true; }), show: p.input(any).mutation(() => true), stop: p.mutation(() => true), paused: p.input(any).mutation(({ input }) => { st.paused = input.paused; return true; }), acting: p.input(any).mutation(({ input }) => { st.glow = input.on; return true; }) }),
     data: t.router({ history: p.input(any).query(async () => { while (st.hang && !st.gone) await sleep(20); return []; }), cookies: p.input(any).query(() => [{ name: 'sid', value: 'secret' }]) }),
   });
   const sock = await open(sb);
@@ -340,7 +340,7 @@ function fakeDesktop(sb) {
   writeFileSync(`${sb.dir}/tree`, JSON.stringify({ id: 1, focused: false, rect: win.rect, window_rect: win.rect, nodes: [win], floating_nodes: [] }));
   writeFileSync(`${bin}/swaymsg`, `#!/bin/sh\ncase "$*" in *get_tree*) cat "${sb.dir}/tree";; *) echo '[]';; esac\n`, { mode: 0o755 });
   writeFileSync(`${bin}/wtype`, `#!/bin/sh\necho "$*" >> "${sb.dir}/typed"\n`, { mode: 0o755 });
-  Object.assign(sb.env, { PATH: `${bin}:${sb.env.PATH}`, SWAYSOCK: `${sb.dir}/none` }); delete sb.env.SUTRADHAR_NO_OS_INPUT;
+  Object.assign(sb.env, { PATH: `${bin}:${sb.env.PATH}`, SWAYSOCK: `${sb.dir}/none` }); delete sb.env.SUTRADHAR_NO_OS_INPUT; delete sb.env.WAYLAND_DISPLAY; sb.env.XDG_RUNTIME_DIR = sb.dir;   // no display here: a pointer step fails, and never finds the real one
   return () => { try { return readFileSync(`${sb.dir}/typed`, 'utf8'); } catch { return ''; } };
 }
 
@@ -357,4 +357,11 @@ test('the real keyboard stays still after Stop, after its time, and for a caller
   const k = await agent(sb, 'cli', 'k'); const mine = await k.open('https://b.example/'); await zen.quit();
   void k.click(mine).catch(() => {}); await sleep(200); k.quit(); await sleep(100);
   const acts = zen.st.acts.length; await browser(sb, { state: zen.st }); await sleep(500); assert.equal(zen.st.acts.length, acts);
+});
+
+test('the "working here" glow goes also when a navigation is cut short', async (t) => {
+  const { sb } = await setup(t, { SUTRADHAR_CALL_LIMIT_MS: '500' });
+  const zen = await browser(sb), a = await agent(sb), tab = await a.open('https://a.example/');
+  zen.st.hang = true; await assert.rejects(a.c.navigate.mutate({ tab, url: 'https://b.example/' }), /no answer/);
+  await until(() => zen.st.glow === false, 2000, 'the glow to go');
 });
