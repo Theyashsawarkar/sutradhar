@@ -8,7 +8,12 @@
 <div id="d3"><p><span id="s3">Place order</span></p></div><a id="d4">Buy now</a><ul><li id="d5" onclick="say('PAID')">Delete account</li></ul>
 <div id="d6" style="cursor:pointer"><img id="i6" alt="Pay now" width="80" height="30" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>"></div>
 <label for="snd"><a id="d7" href="#x" onclick="say('PAID')">Pay now</a></label><button id="snd">Send</button>
-<p id="prose" onclick="say('read')">Pay now is a phrase that some shops write in a longer text like this one</p>
+<button class="pay"><span id="k1" style="cursor:pointer">₹499</span> Pay now</button><button class="pay" aria-label="Pay now"><span id="k2" tabindex="0">→</span></button>
+<button class="pay" id="k3" aria-label="Continue">Pay now</button><button class="pay" id="k4"><span style="display:contents">Pay now</span></button>
+<pay-el id="k5">Pay now</pay-el><div class="pay" id="k6" style="cursor:pointer">Pay ₹1,299.00 with UPI, card or net banking</div>
+<label>Checkout month <select id="month"><option>May</option><option>June</option></select></label>
+<ul><li id="milk" onmousedown="say('milk')"><span id="milkt">Buy milk</span></li></ul>
+<p id="prose" onclick="say('read')">Some shops write pay now in the middle of a longer text, like this one</p>
 <div id="card" style="cursor:pointer" onclick="say('card')"><b>Blue shoes</b> <i>in all sizes, buy now and pay later, free returns for thirty days</i></div>
 <form id="twofa"><label>Security code <input name="code"></label><button id="next">Continue</button></form>
 <input id="off" disabled><p id="said">nothing</p>
@@ -18,6 +23,7 @@
 <iframe id="ed" width="300" height="60"></iframe>
 <button id="corner" style="position:fixed;right:20px;bottom:20px;width:260px;height:50px" onclick="say('corner')">Next page</button>
 <script>
+customElements.define('pay-el', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'closed' }).innerHTML = '<button><slot></slot></button>'; this.addEventListener('click', () => say('PAID')); } });
 const say = (x) => { document.getElementById('said').textContent = x; };
 for (const b of document.querySelectorAll('.pay')) b.onclick = () => say('PAID');
 document.getElementById('twice').onclick = (e) => { if (e.target.textContent === 'Pay now') say('PAID'); e.target.textContent = 'Pay now'; };

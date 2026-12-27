@@ -10,7 +10,7 @@ import {
 import { DEFAULT_RISK, keyRisk, stepRisk, type KeyKind, type Risk, type RiskConfig } from './risk.ts';
 import { caption, cursorPos, keyChip, makeWay, moveCursor, noteStepTarget, restCursor, setOverlay } from './overlay.ts';
 import { hookFirefoxPage, listenForErrors, listenToMainWorld, state } from './hooks.ts';
-import { deepActive, describe, holdsPage } from './dom.ts';
+import { allElements, deepActive, describe, holdsPage } from './dom.ts';
 
 declare const chrome: any;
 const ext: any = (globalThis as any).browser ?? chrome;
@@ -171,7 +171,7 @@ function start() {
  * listener ever sees it.
  */
 function hosts(only?: Element) {
-  const all = only ? [only] : Array.from(document.querySelectorAll('iframe,frame,object,embed'));
+  const all = only ? [only] : [...allElements(document)].filter(holdsPage);
   return all.map((el) => {
     const token = crypto.getRandomValues(new Uint32Array(4)).join('-');
     handed.set(token, new WeakRef(el as HTMLIFrameElement));

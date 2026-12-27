@@ -85,8 +85,9 @@ export function deepQueryAll(root: Document | ShadowRoot | Element, selector: st
 }
 
 // ------------------------------------------------------------------ visibility
-export function isVisible(el: Element): boolean {
-  if (el.getAttribute('aria-hidden') === 'true') return false;
+/** `shown`: to the eye, whatever screen readers are told. */
+export function isVisible(el: Element, shown = false): boolean {
+  if (!shown && el.getAttribute('aria-hidden') === 'true') return false;
   if ((el as HTMLElement).hidden) return false;
   const anyEl = el as any;
   if (anyEl.checkVisibility) {
@@ -177,16 +178,20 @@ export function looksClickable(el: Element): boolean {
 // ------------------------------------------------------------------ names
 const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
 
-export function textOf(node: Node, depth = 0): string {
+/** The words a person sees in it, also those kept from screen readers. */
+export const shownText = (el: Element) => clean(textOf(el, 0, true));
+
+export function textOf(node: Node, depth = 0, shown = false): string {
   if (depth > 30) return '';
   if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
   if (!(node instanceof Element)) return '';
   if (['script', 'style', 'noscript', 'template'].includes(node.localName)) return '';
-  if (!isVisible(node)) return '';
+  // display: contents has no box of its own, as every <slot>: what's in it shows.
+  if (!isVisible(node, shown) && (node.getAttribute('aria-hidden') === 'true' || getComputedStyle(node).display !== 'contents')) return '';
   if (node.localName === 'img') return node.getAttribute('alt') ?? '';
   if (node.localName === 'br') return ' ';
   let s = '';
-  for (const c of renderedChildren(node)) s += textOf(c, depth + 1) + (c instanceof Element && getComputedStyle(c).display.startsWith('block') ? ' ' : '');
+  for (const c of renderedChildren(node)) s += textOf(c, depth + 1, shown) + (c instanceof Element && getComputedStyle(c).display.startsWith('block') ? ' ' : '');
   return s;
 }
 

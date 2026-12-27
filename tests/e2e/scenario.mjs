@@ -224,6 +224,11 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     const held = await act([{ do: 'focus', selector: '#paybtn' }, { do: 'press', selector: 'h1', keys: 'Enter' }]);
     assert.ok(/handoff-declined/.test(held) || engine === 'gecko', `a key aimed at what can't take it: ${held}`);
     await act([{ do: 'focus', selector: '#pw' }, { do: 'press', selector: 'h1', keys: 'h' }]).catch(() => {});
+    await act([{ do: 'focus', selector: '#pw' }, { do: 'type', selector: '#coupon', value: 'x', clear: true }]);
+    await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#coupon').disabled = true" });
+    await act([{ do: 'focus', selector: '#pw' }, { do: 'type', selector: '#coupon', value: 'hunter2', force: true }]);
+    await act([{ do: 'focus', selector: '#pw' }, { do: 'press', selector: '#coupon', keys: 'h' }]);
+    await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#coupon').disabled = false" });
     assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#pw').value.length" }), '0');
     assert.match(await page(), /not paid/);
     // Moving around needs nobody.
@@ -270,8 +275,10 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     await never([{ do: 'focus', selector: '.pay' }, { do: 'type', selector: '#off', value: ' ', force: true }], 'a space typed at a field that is off');
     await never([{ do: 'click', selector: '#twice', count: 2 }], 'a button that turns into Pay between two clicks');
     await never([{ do: 'press', selector: '#note', keys: 'Enter' }], 'a card form whose card field only its label names');
-    for (const id of ['d1', 'd2', 's3', 'd4', 'd5', 'i6', 'd7']) assert.match(await never([{ do: 'click', selector: `#${id}` }], `a button that isn't a <button> (${id})`), /handoff-declined/);
+    for (const id of ['d1', 'd2', 's3', 'd4', 'd5', 'i6', 'd7', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6']) assert.match(await never([{ do: 'click', selector: `#${id}` }], `a button that isn't a <button> (${id})`), /handoff-declined/);
     await never([{ do: 'focus', selector: '#d2' }, { do: 'press', keys: 'Enter' }], 'Enter on one');
+    assert.doesNotMatch(await act([{ do: 'select', selector: '#month', value: 'June' }]), /FAILED/, 'a drop-down pays nothing');
+    await act([{ do: 'click', selector: '#milkt' }]); assert.match(await said(), /milk/, 'a thing on a list');
     await act([{ do: 'click', selector: '#prose' }]); assert.match(await said(), /read/);
     await act([{ do: 'click', selector: '#card' }]); assert.match(await said(), /card/);
     await act([{ do: 'click', selector: '#next' }]); assert.match(await said(), /signed in/, 'a login code is not a card');
@@ -291,7 +298,7 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     assert.doesNotMatch(await act([{ do: 'type', selector: '#ed', value: 'ello there' }]), /FAILED/); assert.match(await wrote(), /ello there/);
     // frames that look the same are told apart
     await c.navigate.mutate({ url: site.url + '/frames-alike.html' });
-    for (const name of ['Beta', 'Alpha']) {
+    for (const name of ['Beta', 'Gamma', 'Alpha']) {
       const ref = /^(\S+)/.exec(await c.find.query({ query: name }))[1];
       assert.doesNotMatch(await act([{ do: 'click', ref }]), /FAILED/); assert.match(await c.tabs.query({}), new RegExp(`pressed ${name}`));
     }

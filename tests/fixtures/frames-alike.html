@@ -2,4 +2,5 @@
 <object width="10" height="10"></object>
 <iframe width="200" height="60" srcdoc="<button onclick='top.document.title=&quot;pressed Alpha&quot;'>Alpha</button>"></iframe>
 <iframe width="200" height="60" srcdoc="<button onclick='top.document.title=&quot;pressed Beta&quot;'>Beta</button>"></iframe>
+<div id="host"></div><script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = `<iframe width="200" height="60" srcdoc="<button onclick='top.document.title=&quot;pressed Gamma&quot;'>Gamma</button>"></iframe>`;</script>
 </body></html>

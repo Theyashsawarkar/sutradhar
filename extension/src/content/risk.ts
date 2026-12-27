@@ -2,7 +2,7 @@
 // or something only the user may do (pay, type a password, solve a CAPTCHA)?
 // Checked in the page for every step, whatever the agent asked for.
 
-import { describe, isSecretField, looksClickable, nameOf, roleOf, SECRET_HINT } from './dom.ts';
+import { describe, isSecretField, looksClickable, nameOf, roleOf, SECRET_HINT, shownText } from './dom.ts';
 
 export interface RiskConfig {
   /** Hosts where every action is the user's (payment gateways, banks). */
@@ -51,28 +51,25 @@ export function stepRisk(kind: string, el: Element | undefined, cfg: RiskConfig)
   if (kind === 'upload') return { level: 'none', what };
 
   if (kind === 'click' || kind === 'check' || kind === 'select' || kind === 'press' || kind === 'drag') {
-    const { target, sure } = pressedThing(el);
-    const plain = !sure && !looksClickable(target);   // nothing says it can be pressed: only a few words that name it count
-    const name = (nameOf(target) || nameOf(el)).toLowerCase().slice(0, 120);
-    // What is only built to look like a button may hold a whole card of text: its words don't name it then.
-    const named = name && (sure || name.length <= (plain ? 24 : 40)) && !(plain && roleOf(target) === 'heading');
     let found: Risk = { level: 'none', what };
-    if (named) {
+    for (const { target, how } of pressedThings(el)) {
       const what = describe(target);   // the button, whichever part of it was hit
-      if (new RegExp(cfg.handoffWords, 'i').test(name)) return { level: 'handoff', reason: `"${name}" moves money, buys something or removes an account`, what };
+      // Both what a screen reader is told and what is shown: a label may say one and mean the other.
+      const names = [...new Set([nameOf(target), shownText(target)].map((n) => n.toLowerCase()).filter(Boolean))];
+      const pays = names.find((n) => saysSo(n, how, cfg.handoffWords));
+      if (pays) return { level: 'handoff', reason: `"${pays.slice(0, 60)}" moves money, buys something or removes an account`, what };
       // A submit inside a form holding card/OTP fields with something in them.
       const form = (target as HTMLButtonElement).form ?? target.closest('form');
       if (form && isSubmit(target) && formHasPayment(form)) return { level: 'handoff', reason: 'this form holds card or payment details', what };
-      if (kind === 'click' && new RegExp(cfg.approveWords, 'i').test(name)) found = { level: 'approve', reason: `"${name}" sends, publishes or deletes something`, what };
-    }
-    // The handler may sit anywhere above, unseen: a few words at the very spot that say so are enough.
-    const own = target === el ? '' : nameOf(el).toLowerCase();
-    if (own && own.length <= 24 && roleOf(el) !== 'heading' && new RegExp(cfg.handoffWords, 'i').test(own)) return { level: 'handoff', reason: `"${own}" moves money, buys something or removes an account`, what };
-    // A label presses its control, whatever the label says (not when a link or button inside it was hit: that's target then).
-    const control = target.localName === 'label' ? (target as HTMLLabelElement).control : null;
-    if (control && control !== el && !control.contains(el)) {
-      const r = stepRisk(kind, control, cfg);
-      if (r.level === 'handoff' || found.level === 'none') return r.level === 'none' ? found : r;
+      const sends = kind === 'click' && how !== 'text' && names.find((n) => saysSo(n, how, cfg.approveWords));
+      if (sends) found = { level: 'approve', reason: `"${sends.slice(0, 60)}" sends, publishes or deletes something`, what };
+      // A label presses its control, whatever the label says.
+      const control = target.localName === 'label' ? (target as HTMLLabelElement).control : null;
+      if (control && control !== el && !control.contains(el)) {
+        const r = stepRisk(kind, control, cfg);
+        if (r.level === 'handoff') return r;
+        if (found.level === 'none' && r.level !== 'none') found = r;
+      }
     }
     return found;
   }
@@ -99,13 +96,33 @@ export function keyRisk(key: KeyKind, el: Element | undefined, cfg: RiskConfig):
   return formHasPayment(form) ? { level: 'handoff', reason: 'this form holds card or payment details', what: describe(el) } : writes;
 }
 
-const CONTROL = 'button, a[href], [role=button], [role=link], [role=menuitem], [role=option], [role=tab], [role=switch], [role=checkbox], input, select, textarea, summary, label';
+/** Things that are pressed. (Not a text field or a drop-down: a click there only opens it.) */
+const CONTROL = 'button, a[href], [role=button], [role=link], [role=menuitem], [role=option], [role=tab], [role=switch], [role=checkbox], input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio], summary, label';
 
-/** What a press on `el` works: the nearest thing around it that is a control, or behaves like one; else itself. */
-function pressedThing(el: Element): { target: Element; sure: boolean } {
-  const control = el.closest(CONTROL);
-  for (let e: Element | null = el, i = 0; e && e !== document.body && e !== control && i < 6; e = e.parentElement, i++) if (looksClickable(e)) return { target: e, sure: false };
-  return control ? { target: control, sure: true } : { target: el, sure: false };
+/** How sure it is that something is a button: a real control; built to be clicked; or only text, whose handler can't be seen. */
+export type How = 'control' | 'clickable' | 'text';
+
+/** All that a press on `el` may work: the control around it, a clickable thing inside that, else the text itself. */
+function pressedThings(el: Element): { target: Element; how: How }[] {
+  // Using a field or a drop-down presses nothing, whatever its label says.
+  if (/^(select|textarea|optgroup)$/.test(el.localName) || (el.localName === 'input' && !el.matches(CONTROL))) return [];
+  const control = el.closest(CONTROL), out: { target: Element; how: How }[] = control ? [{ target: control, how: 'control' }] : [];
+  for (let e: Element | null = el, i = 0; e && e !== document.body && e !== control && i < 6; e = e.parentElement, i++) if (looksClickable(e)) { out.push({ target: e, how: 'clickable' }); break; }
+  const words = !control && !/^(select|textarea|input|h[1-6]|html|body)$/.test(el.localName) && !(el as HTMLElement).isContentEditable && roleOf(el) !== 'heading';
+  if (words && !out.some((x) => x.target === el)) out.push({ target: el, how: 'text' });
+  return out;
+}
+
+/**
+ * Does this name say what `words` say? A real control: anywhere in it. Something built to be clicked may be a whole
+ * card of text: only when it's short, or begins so ("Pay ₹1,447 with UPI, card or net banking"). Mere text: only when it
+ * says nothing else ("Pay now", "Pay ₹1,447"), for "Buy milk" is a thing on a list.
+ */
+export function saysSo(name: string, how: How, words: string): boolean {
+  const n = name.replace(/\s+/g, ' ').trim().toLowerCase(), first = "^[^\\p{L}]*";
+  if (how === 'control') return new RegExp(words, 'iu').test(n.slice(0, 120));
+  if (how === 'clickable') return new RegExp(n.length <= 40 ? words : first + words, 'iu').test(n);
+  return new RegExp(`${first}(?:${words})[^\\p{L}]*$`, 'iu').test(n);
 }
 
 function isSubmit(el: Element) {

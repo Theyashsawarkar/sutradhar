@@ -169,7 +169,11 @@ export function synthClick(el: Element, x: number, y: number, button: 'left' | '
     may(t);
     mouse(t, 'pointerdown', x, y, b, i, mods);
     mouse(t, 'mousedown', x, y, b, i, mods);
-    if (i === 1) focusable(t)?.focus({ preventScroll: true } as FocusOptions);
+    if (i === 1) {
+      const f = focusable(t);
+      if (f?.isContentEditable && !f.contains(deepActive() ?? null)) focusEnd(f);   // focus alone puts the caret at the start
+      else f?.focus({ preventScroll: true } as FocusOptions);
+    }
     mouse(t, 'pointerup', x, y, b, i, mods);
     mouse(t, 'mouseup', x, y, b, i, mods);
     if (b === 0) {
@@ -283,7 +287,9 @@ export async function synthType(el: Element, text: string, delay = 0, at: 'start
 
 function insert(el: Element, ch: string) {
   // execCommand inserts like real typing: beforeinput/input fire and frameworks see it.
-  if (!document.execCommand('insertText', false, ch)) {
+  // The browser writes where the focus is, which isn't here when this can't take it (a field that is off).
+  const at = deepActive(), here = !!at && (at === el || at.contains(el) || el.contains(at));
+  if (!here || !document.execCommand('insertText', false, ch)) {
     const i = el as HTMLInputElement;
     if (el.localName === 'input' || el.localName === 'textarea') {
       const start = i.selectionStart ?? i.value.length, end = i.selectionEnd ?? i.value.length;

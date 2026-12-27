@@ -39,7 +39,7 @@ async function frameOrigin(tabId: number, frameId: number): Promise<Origin | nul
   const parent = me && (await frameOrigin(tabId, me.parentFrameId));
   if (!me || !parent) return null;
   const slots = await content<Slot[]>(tabId, me.parentFrameId, 'hosts').catch(() => [] as Slot[]);
-  const off = (await holds(tabId, frameId, me.parentFrameId, slots) ?? await looksLike(tabId, me, slots))?.off;
+  const off = (await holds(tabId, frameId, me.parentFrameId, slots) ?? await looksLike(tabId, me, await unclaimed(tabId, me.parentFrameId, frameId, slots)))?.off;
   if (!off) return null;
   return { x: parent.x + off.x * parent.sx, y: parent.y + off.y * parent.sy, sx: parent.sx * off.sx, sy: parent.sy * off.sy };
 }
@@ -61,6 +61,13 @@ async function holds(tabId: number, frameId: number, parent: number, slots: Slot
   }
   return undefined;
 }
+/** The elements no other frame beside this one answers for. */
+async function unclaimed(tabId: number, parent: number, frameId: number, slots: Slot[]) {
+  const others = (await frames(tabId)).filter((f) => f.parentFrameId === parent && f.frameId !== frameId);
+  const theirs = new Set((await Promise.all(others.map((f) => quick<string[]>(tabId, f.frameId, 'token')))).flatMap((x) => x ?? []));
+  return slots.filter((x) => !theirs.has(x.token));
+}
+
 /** Without a token (a page that rewrote itself lost its listener): by address, then size, and only when that leaves one. */
 async function looksLike(tabId: number, f: { frameId: number; url: string }, slots: Slot[]): Promise<Slot | undefined> {
   const byUrl = slots.filter((x) => x.src === f.url);
@@ -81,7 +88,13 @@ async function framesAt(tabId: number, parent: number, slot: Slot) {
     await sleep(15);
   }
   const out: typeof kids = [];
-  const like = await Promise.all(kids.map((f) => looksLike(tabId, f, [slot])));
+  // Not those that answer for another element here.
+  const beside = (await content<Slot[]>(tabId, parent, 'hosts').catch(() => [] as Slot[])).filter((x) => x.off?.x !== slot.off?.x || x.off?.y !== slot.off?.y);
+  await sleep(15);
+  const like = await Promise.all(kids.map(async (f) => {
+    const mine = (await quick<string[]>(tabId, f.frameId, 'token')) ?? [];
+    return beside.some((x) => mine.includes(x.token)) ? undefined : looksLike(tabId, f, [slot]);
+  }));
   kids.forEach((f, i) => { if (like[i]) out.push(f); });
   return out;
 }
@@ -191,7 +204,8 @@ async function locate(ctx: ActContext, target: any, kind: string, force?: boolea
         // Pressing an embedded page presses what is under that point in it.
         return { ...(await intoFrame(ctx, frameId, await content<Slot>(ctx.tabId, frameId, 'slot', { target: t }), { x: p.x, y: p.y }, kind, force)), gx, gy };
       }
-      return { frameId, target: t, p, gx, gy };
+      // From here on it is that element: looked for once, not again at each look.
+      return { frameId, target: (t.selector || t.text) && kind !== 'upload' ? { ref: p.ref } : t, p, gx, gy };
     } catch (e) { firstErr ??= e; if (t.ref) break; }
   }
   // The main page's answer is the useful one, not an ad frame's "can't script this".
