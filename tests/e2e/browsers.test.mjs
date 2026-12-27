@@ -405,4 +405,10 @@ test('closing the current tab goes back to the one before', async (t) => {
   // closed while a new one opens: the new one is where the work goes on
   const third = await a.open('https://c.example/'), [, fourth] = await Promise.all([a.c.tab_close.mutate({ tab: third }), a.open('https://d.example/')]);
   assert.match(await a.c.tabs.query({}), new RegExp(`current tab: ${fourth}`));
+  // closing one it doesn't work in moves it nowhere, and the next step without a tab lands where it was
+  const fifth = await a.open('https://e.example/'), sixth = await a.open('https://f.example/'); await a.click(fourth);
+  await a.c.tab_close.mutate({ tab: fifth });
+  assert.match(await a.c.tabs.query({}), new RegExp(`current tab: ${fourth}`));
+  const clicked = zen.st.acts.at(-1); await a.c.act.mutate({ steps: [{ do: 'click', ref: 'e1' }] });
+  assert.equal(zen.st.acts.at(-1), clicked); assert.ok(sixth);
 });
