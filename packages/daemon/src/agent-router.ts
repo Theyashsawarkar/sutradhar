@@ -20,7 +20,7 @@ import { runOfTab } from './tabs.ts';
 import { frame, recorder, startRecording, stopRecording } from './record.ts';
 import { addNote, formatNotes, readNotes, siteKey, writeNotes } from './notes.ts';
 import { paths } from './paths.ts';
-import { ended, outside, proceed, until } from './scope.ts';
+import { ended, made, outside, proceed, until } from './scope.ts';
 import { D, log, readLog, type BrowserConn, type Session } from './state.ts';
 import { agentProc, t, type Ctx } from './trpc.ts';
 
@@ -146,6 +146,13 @@ export function actLimit(steps: { do: string; ms?: number; timeout?: number; val
   return steps.reduce((n, x) => n + (x.ms ?? 0) + (x.timeout ?? 0) + [x, ...(x.fields ?? [])].reduce((m, f) => m + typingMs(f.value, x.trusted), 0) + 5000, base);
 }
 
+/** An act can answer and still have failed: how many of its steps, and why the first one did. */
+export function failedSteps(r: unknown): { failed?: number; why?: string } {
+  const steps = (r as { results?: { do: string; ok: boolean; gate?: string; error?: string }[] } | null)?.results;
+  const bad = Array.isArray(steps) ? steps.filter((x) => !x.ok) : [];
+  return bad.length ? { failed: bad.length, why: `${bad[0]!.do}: ${bad[0]!.gate ?? bad[0]!.error ?? ''}`.slice(0, 160) } : {};
+}
+
 /** Runs `fn` with an AbortSignal that Stop can fire, within a time limit (0: none), and logs the call. */
 async function call<T>(s: Session, tool: string, detail: Record<string, unknown>, fn: (signal: AbortSignal) => Promise<T>, limit = LIMIT_MS): Promise<T> {
   const ac = new AbortController(), cancelled = ended();   // the agent took it back (Esc)
@@ -173,7 +180,8 @@ async function call<T>(s: Session, tool: string, detail: Record<string, unknown>
       };
       timer = setTimeout(look, limit);
     })]);
-    log({ session: s.id, tool, ...detail, ok: true, ms: Date.now() - started });
+    const entry = { session: s.id, tool, ...detail, ok: true, ...failedSteps(r), ms: Date.now() - started }, m = made();
+    if (m) { if (m.entry) log(m.entry); m.entry = entry; } else log(entry);
     return r;
   } catch (e) {
     log({ session: s.id, tool, ...detail, ok: false, error: (e as Error).message, ms: Date.now() - started });

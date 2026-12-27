@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **What agents cost you, measured.** The log now keeps how big each answer was and which `act`s had a failed step (they counted as fine), and `sutradhar log --sum` adds it up by tool.
+
 ## 0.1.15 (2026-12-27)
 
 - **Clicks in background tabs take 0.18 s, not a second** (Chromium, measured on the same machine: a click and a read, 1,017 → 180 ms). A browser fires the timers of a tab that isn't in front once a second, and agents nearly always work in one. The pointer's glide, the wait for a page to settle and Chrome's mouse move all waited on such a timer; in a tab nobody sees, the pointer now jumps.

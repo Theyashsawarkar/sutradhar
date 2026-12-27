@@ -6,11 +6,14 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { TRPCError } from '@trpc/server';
 import { D, type Conn } from './state.ts';
 
-interface Scope { conn: Conn; stops: number; signal?: AbortSignal }
+/** The log line of the call under way, written once its answer is made: how big that was is part of it. */
+interface Made { entry?: Record<string, unknown> }
+interface Scope { conn: Conn; stops: number; signal?: AbortSignal; made: Made }
 const scope = new AsyncLocalStorage<Scope | undefined>();
 
 /** Runs `fn` as part of a call that came in on `conn`. */
-export const within = <T>(conn: Conn, fn: () => T, signal?: AbortSignal): T => scope.run({ conn, stops: D.stops, signal }, fn);
+export const within = <T>(conn: Conn, fn: () => T, signal?: AbortSignal): T => scope.run({ conn, stops: D.stops, signal, made: {} }, fn);
+export const made = () => scope.getStore()?.made;
 /** What ends the current call from outside (its caller cancelled it). */
 export const ended = () => scope.getStore()?.signal;
 /** Runs `fn` as a part of the current call that `signal` ends. */

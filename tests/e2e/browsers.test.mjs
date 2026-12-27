@@ -36,7 +36,7 @@ async function browser(sb, { kind = 'zen', pid = 100, start = '1', tabs = [[12, 
       sweep: p.input(any).mutation(() => ({ closed: 0, returned: 0 })),
     }),
     page: t.router({
-      act: p.input(any).mutation(async ({ input, signal }) => { st.acts.push(input.tab); st.steps.push(...input.steps); while (st.hang === true && !signal?.aborted && !st.gone) await sleep(20); if (signal?.aborted) st.cancelled = true; return { results: input.steps.map((s) => ({ do: s.do, ok: true })), url: info(input.tab).url, title: 't', status: 'complete', dialogs: [] }; }),
+      act: p.input(any).mutation(async ({ input, signal }) => { st.acts.push(input.tab); st.steps.push(...input.steps); while (st.hang === true && !signal?.aborted && !st.gone) await sleep(20); if (signal?.aborted) st.cancelled = true; return { results: input.steps.map((s) => (s.text === 'missing' ? { do: s.do, ok: false, error: 'nothing matched' } : { do: s.do, ok: true })), url: info(input.tab).url, title: 't', status: 'complete', dialogs: [] }; }),
       dialogs: p.input(any).query(() => []),
       eval: p.input(any).mutation(async () => { while (st.hang && !st.gone) await sleep(20); return { value: 1 }; }),
       geometry: p.input(any).query(async () => { while (st.hang && !st.gone) await sleep(20); return { innerWidth: 800, innerHeight: 600, outerWidth: 800, outerHeight: 600, dpr: 1, screenX: 0, screenY: 0, tabTitle: 't', title: 't', active: true, windowFocused: true }; }),
@@ -394,6 +394,18 @@ test('a recording outlives its tab: Stop still saves it', async (t) => {
   await sleep(700); await a.open('https://b.example/');
   const said = await a.c.record.mutate({ action: 'stop', path: `${sb.dir}/out.gif` });
   assert.match(said, /saved/); assert.equal(readFileSync(`${sb.dir}/out.gif`).subarray(0, 3).toString(), 'GIF');
+});
+
+test('the log keeps what an answer cost, and an act that failed though it answered', async (t) => {
+  const { sb } = await setup(t);
+  await browser(sb); const a = await agent(sb), tab = await a.open('https://a.example/');
+  const said = await a.c.act.mutate({ tab, steps: [{ do: 'click', ref: 'e1' }, { do: 'click', text: 'missing' }] });
+  const shot = await a.c.screenshot.query({ tab }); assert.ok(shot.image);
+  const log = () => readFileSync(sb.env.XDG_STATE_HOME + '/sutradhar/log.jsonl', 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  await until(async () => log().some((e) => e.tool === 'screenshot'), 3000, 'the log line');
+  const act = log().filter((e) => e.tool === 'act'); assert.equal(act.length, 1);
+  assert.deepEqual([act[0].ok, act[0].failed, act[0].why, act[0].chars], [true, 1, 'click: nothing matched', said.length]);
+  assert.equal(log().find((e) => e.tool === 'screenshot').chars, 0);
 });
 
 test('closing the current tab goes back to the one before', async (t) => {

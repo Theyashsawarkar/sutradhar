@@ -1,6 +1,6 @@
 import { initTRPC, TRPCError } from '@trpc/server';
-import { within } from './scope.ts';
-import type { Conn } from './state.ts';
+import { made, within } from './scope.ts';
+import { log, type Conn } from './state.ts';
 
 export interface Ctx { conn: Conn }
 
@@ -20,9 +20,20 @@ export const browserProc = t.procedure.use(({ ctx, next, path }) => {
   return next();
 });
 
+/** What an answer costs the agent that reads it: its characters. (A picture's go by its size, not its bytes.) */
+export function answerSize(data: unknown): { chars: number } {
+  if (typeof data === 'string') return { chars: data.length };
+  const { image, ...rest } = (data ?? {}) as { image?: unknown };
+  return { chars: Object.values(rest).some((v) => v !== undefined) ? JSON.stringify(rest).length : 0 };
+}
+
 /** Only an agent connection may call the agent API. */
 export const agentProc = t.procedure.use(({ ctx, next, signal }) => {
   if (ctx.conn.role === 'browser') throw new TRPCError({ code: 'FORBIDDEN', message: 'browsers may not call agent tools' });
   ctx.conn.role = 'agent';
-  return within(ctx.conn, () => next(), signal);
+  return within(ctx.conn, async () => {
+    const m = made()!, r = await next();
+    if (m.entry) log({ ...m.entry, ...(r.ok ? answerSize(r.data) : {}) });
+    return r;
+  }, signal);
 });

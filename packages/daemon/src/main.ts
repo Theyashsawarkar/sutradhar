@@ -9,7 +9,7 @@ import { agentClient, connectRaw } from './client.ts';
 import type { AdminRouter } from './daemon.ts';
 import { CHROMIUM_DIRS, extensionHelp, GECKO_DIRS, HOST_NAME, install, root, uninstall } from './install.ts';
 import { paths } from './paths.ts';
-import { readLog } from './state.ts';
+import { logSummary, readLog } from './state.ts';
 
 const VERSION = process.env.SUTRADHAR_VERSION ?? '0.1.0';
 
@@ -26,6 +26,7 @@ const HELP = `sutradhar ${VERSION}: lets AI agents use your real browser (Chrome
   sutradhar record start|stop [--webm]
                                 film sutradhar's tab (pointer and captions included)
   sutradhar log [-n N]          recent actions, newest last
+  sutradhar log --sum [DAYS]    what the calls cost, by tool (7 days)
   sutradhar call TOOL [JSON]    call a tool as an agent would ("sutradhar tools" lists them)
   sutradhar tools               the tools agents get
   sutradhar install [--no-service]
@@ -142,6 +143,11 @@ async function main(argv: string[]) {
       console.log(await a.client.watch.mutate()); a.done(); return;
     }
     case 'log': {
+      if (rest[0] === '--sum') {
+        console.log('tool             calls  failed  characters  median  median ms');
+        for (const t of logSummary(+rest[1] || 7)) console.log(`${t.tool.padEnd(16)}${String(t.calls).padStart(6)}${String(t.failed).padStart(8)}${String(t.chars).padStart(12)}${String(t.median).padStart(8)}${String(t.ms).padStart(11)}`);
+        return;
+      }
       const n = rest[0] === '-n' ? +rest[1] : 40;
       for (const e of readLog(n)) {
         const { time, session, tool, ok, error, ...r } = e;

@@ -1,6 +1,6 @@
 // The daemon's memory: connected browsers, agent sessions, waiting gates.
 
-import { appendFileSync, chmodSync, closeSync, fstatSync, mkdirSync, openSync, readSync, renameSync, statSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { TRPCClient } from '@trpc/client';
 import type { BrowserRouter } from '../../../extension/src/background/router.ts';
@@ -118,6 +118,28 @@ export function log(entry: Record<string, unknown>) {
     mkdirSync(dirname(logFile()), { recursive: true, mode: 0o700 });
     appendFileSync(logFile(), JSON.stringify({ time: new Date().toISOString(), ...entry }) + '\n', { mode: 0o600 });
   } catch { /* logging never breaks an action */ }
+}
+
+/** What the calls of the last `days` cost, by tool: how many, how many failed (an act counts when one of its steps did), size of the answers, time. */
+export function logSummary(days = 7, now = Date.now()): { tool: string; calls: number; failed: number; chars: number; median: number; ms: number }[] {
+  const by = new Map<string, { calls: number; failed: number; chars: number[]; ms: number[] }>();
+  for (const f of [logFile() + '.1', logFile()]) {
+    let text = '';
+    try { text = readFileSync(f, 'utf8'); } catch { continue; }
+    for (const line of text.split('\n')) {
+      let e: any;
+      try { e = JSON.parse(line); } catch { continue; }
+      if (!e.tool || !(Date.parse(e.time) > now - days * 86400000)) continue;
+      const t = by.get(e.tool) ?? { calls: 0, failed: 0, chars: [], ms: [] };
+      t.calls++; if (!e.ok || e.failed) t.failed++;
+      if (e.chars !== undefined) t.chars.push(e.chars);
+      if (e.ms !== undefined) t.ms.push(e.ms);
+      by.set(e.tool, t);
+    }
+  }
+  const middle = (a: number[]) => a.sort((x, y) => x - y)[a.length >> 1] ?? 0;
+  return [...by].map(([tool, t]) => ({ tool, calls: t.calls, failed: t.failed, chars: t.chars.reduce((n, x) => n + x, 0), median: middle(t.chars), ms: middle(t.ms) }))
+    .sort((a, b) => b.chars - a.chars || b.calls - a.calls);
 }
 
 export function readLog(limit = 50, session?: string): any[] {
