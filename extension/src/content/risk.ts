@@ -116,8 +116,10 @@ function pressedThings(el: Element): { target: Element; how: How }[] {
   // Using a field or a drop-down presses nothing, whatever its label says.
   if (/^(select|textarea|optgroup)$/.test(el.localName) || (el.localName === 'input' && !el.matches(CONTROL))) return [];
   const control = closestAround(el, CONTROL), out: { target: Element; how: How }[] = control ? [{ target: control, how: control.matches('a[href], area[href], [role~=link]') ? 'link' : 'control' }] : [];
-  // A link in a button presses that as well. (A card with role=button counts only when what's in it says nothing itself, like "₹500": its text is no button's.)
-  const over = control && around(control), outer = over && closestAround(over, /\p{L}/u.test(wordsOf(control).names.join('')) ? 'button' : 'button, [role~=button]');
+  // What's in a button presses that as well. (Except a card with role=button around a button or link that says what it does
+  // itself, "Details": the card's text isn't its. A box to tick or an option, or a bare "₹500", still presses the card.)
+  const own = control?.matches('button, a[href], [role~=button], [role~=link], input[type=submit], input[type=button], input[type=image], summary, label') && /\p{L}/u.test(wordsOf(control).names.join(''));
+  const over = control && around(control), outer = over && closestAround(over, own ? 'button' : 'button, [role~=button]');
   if (outer) out.push({ target: outer, how: 'control' });
   for (let e: Element | null = el, i = 0, seen = false; e && e !== document.body && e !== control && i < 15; e = around(e), i++) {
     // An <a> without an address, a <shop-button>: buttons by name only. They are judged as well as the first
