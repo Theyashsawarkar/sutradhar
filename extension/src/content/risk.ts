@@ -106,7 +106,7 @@ export function keyRisk(key: KeyKind, el: Element | undefined, cfg: RiskConfig):
 }
 
 /** Things that are pressed. (Not a text field or a drop-down: a click there only opens it.) */
-const CONTROL = 'button, a, area[href], [role~=button], [role~=link], [role~=menuitem], [role~=menuitemradio], [role~=menuitemcheckbox], [role~=option], [role~=tab], [role~=switch], [role~=checkbox], [role~=radio], [role~=treeitem], [role~=slider], input[type=range], input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio], summary, label';
+const CONTROL = 'button, a[href], area[href], [role~=button], [role~=link], [role~=menuitem], [role~=menuitemradio], [role~=menuitemcheckbox], [role~=option], [role~=tab], [role~=switch], [role~=checkbox], [role~=radio], [role~=treeitem], [role~=slider], input[type=range], input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio], summary, label';
 
 /** How sure it is that something is a button: a real control; a link, which may hold a whole teaser; built to be clicked; or only text, whose handler can't be seen. */
 export type How = 'control' | 'link' | 'clickable' | 'text';
@@ -115,10 +115,15 @@ export type How = 'control' | 'link' | 'clickable' | 'text';
 function pressedThings(el: Element): { target: Element; how: How }[] {
   // Using a field or a drop-down presses nothing, whatever its label says.
   if (/^(select|textarea|optgroup)$/.test(el.localName) || (el.localName === 'input' && !el.matches(CONTROL))) return [];
-  const control = closestAround(el, CONTROL), out: { target: Element; how: How }[] = control ? [{ target: control, how: control.matches('a, area[href], [role~=link]') ? 'link' : 'control' }] : [];
+  const control = closestAround(el, CONTROL), out: { target: Element; how: How }[] = control ? [{ target: control, how: control.matches('a[href], area[href], [role~=link]') ? 'link' : 'control' }] : [];
+  const over = control && around(control), outer = over && closestAround(over, 'button, [role~=button]');   // a link in a button presses that as well
+  if (outer) out.push({ target: outer, how: 'control' });
   for (let e: Element | null = el, i = 0; e && e !== document.body && e !== control && i < 15; e = around(e), i++) {
-    const named = /button|link/.test(e.localName);   // <shop-button>: what it is called says what it is
-    if (named || looksClickable(e)) { out.push({ target: e, how: named ? 'link' : 'clickable' }); break; }
+    // An <a> without an address, a <shop-button>: buttons by name only. They are judged as well, and never end the search:
+    // one may sit in the button or box that pays.
+    const named = /^a$|(^|-)(button|link)$/.test(e.localName) || (e === el && /button|link/.test(e.localName)), built = looksClickable(e);
+    if (named || built) out.push({ target: e, how: named ? 'link' : 'clickable' });
+    if (built) break;
   }
   // A component's text is its own, but drawn in a slot, perhaps inside a button in there: that button is pressed too. One
   // without slots draws its own button.

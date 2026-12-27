@@ -215,7 +215,8 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     assert.match(notes, /sutradhar needs you/);
     assert.doesNotMatch(notes, /tester/, 'the agent is never named to the user');
     const s = await snap();
-    assert.doesNotMatch(s, /4111/, 'the agent never typed the card number');
+    assert.doesNotMatch(s, /4111111111111111/, 'the agent never typed the card number');   // (the page's address holds a random port)
+    assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#cc').value" }), '""');
     sb.setAnswer('declined');
     const r2 = await act([{ do: 'click', text: 'Pay now' }]);
     assert.match(r2, /handoff-declined/);
@@ -294,7 +295,7 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     await never([{ do: 'focus', selector: '.pay' }, { do: 'type', selector: '#off', value: ' ', force: true }], 'a space typed at a field that is off');
     await never([{ do: 'click', selector: '#twice', count: 2 }], 'a button that turns into Pay between two clicks');
     await never([{ do: 'press', selector: '#note', keys: 'Enter' }], 'a card form whose card field only its label names');
-    for (const id of ['d1', 'd2', 's3', 'd4', 'd5', 'i6', 'd7', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'm1', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'deep', 'm12', 'm13', 'm14', 'm15', 'n1', 'n2', 'n3', 'p1', 'p1t', 'p2t', 'p3', 'p4t', 'p7']) assert.match(await never([{ do: 'click', selector: `#${id}` }], `a button that isn't a <button> (${id})`), /handoff-declined/);
+    for (const id of ['d1', 'd2', 's3', 'd4', 'd5', 'i6', 'd7', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'm1', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'deep', 'm12', 'm13', 'm14', 'm15', 'n1', 'n2', 'n3', 'p1', 'p1t', 'p2t', 'p3', 'p4t', 'p7', 'p8', 'p9', 'q2', 'q3', 'q4', 'q5']) assert.match(await never([{ do: 'click', selector: `#${id}` }], `a button that isn't a <button> (${id})`), /handoff-declined/);
     await never([{ do: 'focus', selector: '#d2' }, { do: 'press', keys: 'Enter' }], 'Enter on one');
     assert.match(await never([{ do: 'type', selector: '#m7', value: '9' }], 'a pay slider set by value'), /handoff-declined/);
     assert.match(await never([{ do: 'focus', selector: '#m7' }, { do: 'press', keys: 'End' }], 'or by key'), /handoff-declined/);
@@ -311,9 +312,10 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     await act([{ do: 'click', selector: '#srct' }]); assert.match(await said(), /folder/, 'a folder is not what is in it');
     const next = /^(\S+)/.exec(await c.find.query({ query: 'Next picture' }))[1];
     await act([{ do: 'click', ref: next }]); assert.match(await said(), /next/, "a component's label isn't each of its buttons'");
-    for (const [id, name] of [['shoes', 'a product card with a Buy button on it'], ['news', "a news link whose teaser says pay"], ['slip', 'a mail about a pay slip'], ['wire', 'a link whose title mentions a transfer'], ['row1', 'a row of a statement'], ['row2', 'another'], ['p5', 'a link without an address'], ['p6', 'an element named a button'], ['back', 'a button in a component called Checkout']]) {
+    for (const [id, name] of [['shoes', 'a product card with a Buy button on it'], ['news', "a news link whose teaser says pay"], ['slip', 'a mail about a pay slip'], ['wire', 'a link whose title mentions a transfer'], ['row1', 'a row of a statement'], ['row2', 'another'], ['p5', 'a link without an address'], ['p6', 'an element named a button'], ['p10', 'one of a group with Buy in it'], ['back', 'a button in a component called Checkout']]) {
       await act([{ do: 'click', selector: `#${id}` }]); assert.match(await said(), new RegExp(id), name);
     }
+    assert.doesNotMatch(await act([{ do: 'click', selector: '#p11' }]), /handoff/, 'plain text in such a group');
     await act([{ do: 'click', selector: '#row2c' }]); assert.match(await said(), /row2/, 'the very cell that says Transfer');
     assert.match(await act([{ do: 'click', selector: '#shoesbuy' }]), /handoff-declined/, 'but the button on the card');
     assert.doesNotMatch(await act([{ do: 'check', selector: '.todo' }]), /FAILED/, 'an item that goes away when ticked');

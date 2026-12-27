@@ -34,6 +34,12 @@
 <div id="row2" style="cursor:pointer" onclick="say('row2')"><span>10 December 2026</span> <span>Asha Rao, savings account</span> <span id="row2c">Transfer</span> <span>₹2,000.00</span></div>
 <a class="pay" id="p1"><span id="p1t">Proceed to checkout</span></a> <a class="pay" id="p2" onclick=""><span id="p2t">Tap to transfer</span></a>
 <shop-button class="pay" id="p3">Proceed to checkout</shop-button> <shop-button class="pay" id="p4"><span id="p4t">Tap to transfer</span></shop-button>
+<div class="pay" id="p8box" style="cursor:pointer">Pay ₹500 <link-icon id="p8" style="display:inline-block;width:20px;height:20px"></link-icon></div>
+<a name="top"><span id="filler"></span> <span class="pay" id="p9">Pay now</span></a>
+<form><input name="cardnumber" autocomplete="cc-number" value="4111"><button class="pay" onclick="return false"><a id="q2">Go on</a></button></form>
+<button class="pay"><a id="q3" style="display:inline-block;width:20px;height:20px"></a> Pay ₹499</button> <div class="pay" style="cursor:pointer">Pay ₹499 <a id="q4">details</a></div>
+<button class="pay">Pay <a href="#x" id="q5">₹500</a></button>
+<button-group><span id="p10" onclick="say('p10')">Details</span> <span>Reviews</span> <span>Buy</span></button-group> <button-group><span id="p11">Sizes</span> <span>Buy</span></button-group>
 <a id="p5" onclick="say('p5')">Back to cart</a> <shop-button id="p6" onclick="say('p6')">Show details</shop-button>
 <label>Checkout month <select id="month"><option>May</option><option>June</option></select></label>
 <ul><li id="milk" onmousedown="say('milk')"><span id="milkt">Buy milk</span></li></ul>
@@ -59,6 +65,7 @@ for (const x of document.querySelectorAll('.todo')) x.onchange = () => x.remove(
 comp('x-app', 'open', '<button>Next picture</button>', (h, r) => { r.querySelector('button').onclick = () => say('next'); });
 customElements.define('x-icon', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<svg width="40" height="20"><rect width="40" height="20"/></svg>'; } });
 customElements.define('r-pay', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<div style="width:80px;height:20px;background:#ccc"></div>'; this.addEventListener('click', () => say('PAID')); } });
+document.getElementById('filler').textContent = 'Terms and conditions of the shop. '.repeat(20);
 const say = (x) => { document.getElementById('said').textContent = x; };
 for (const b of document.querySelectorAll('.pay')) b.onclick = () => say('PAID');
 document.getElementById('twice').onclick = (e) => { if (e.target.textContent === 'Pay now') say('PAID'); e.target.textContent = 'Pay now'; };
