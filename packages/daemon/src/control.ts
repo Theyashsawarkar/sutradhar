@@ -7,7 +7,7 @@ import { D, log } from './state.ts';
 
 export async function stopAll(from: string) {
   let calls = 0;
-  D.stoppedAt = Date.now(); D.stops++;
+  D.stoppedAt = Date.now(); D.stops++; D.onHold('stop');
   for (const s of D.sessions.values()) {
     s.stopped = true;
     for (const ac of s.calls) { ac.abort(); calls++; }
@@ -23,7 +23,7 @@ export async function stopAll(from: string) {
 }
 
 export function resume() {
-  D.stoppedAt = 0;
+  D.stoppedAt = 0; if (!takeover.paused) D.onHold(undefined);
   for (const s of D.sessions.values()) s.stopped = false;
   log({ event: 'resume' }); barChanged();
   return true;
@@ -43,7 +43,7 @@ export const takeover = { paused: false, since: 0, total: 0 };
 
 export async function pause(from: string) {
   if (takeover.paused) return true;
-  takeover.paused = true; takeover.since = Date.now();
+  takeover.paused = true; takeover.since = Date.now(); D.onHold('pause');
   await Promise.all([...D.browsers.values()].map((b) => b.client.ui.paused.mutate({ paused: true }).catch(() => {})));
   log({ event: 'pause', from }); barChanged();
   return true;
@@ -51,7 +51,7 @@ export async function pause(from: string) {
 
 export async function handback(from: string) {
   if (!takeover.paused) return true;
-  takeover.paused = false; takeover.total += Date.now() - takeover.since;
+  takeover.paused = false; takeover.total += Date.now() - takeover.since; D.onHold(undefined);
   await Promise.all([...D.browsers.values()].map((b) => b.client.ui.paused.mutate({ paused: false }).catch(() => {})));
   barChanged();
   log({ event: 'handback', from, ms: Date.now() - takeover.since });

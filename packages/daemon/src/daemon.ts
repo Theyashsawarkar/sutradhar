@@ -14,6 +14,7 @@ import { agentRouter, LIMIT_MS, type AgentRouter } from './agent-router.ts';
 import { createMcpServer, draining, SocketTransport } from './mcp.ts';
 import { barChanged, watchTarget, writeBar } from './bar.ts';
 import { ensureBrowser } from './browser.ts';
+import { hold, queue, startQueue } from './runner.ts';
 import { homeBrowser } from './home.ts';
 import { fromBrowser, inbound, toBrowser } from './tabs.ts';
 import { clients, hubRouter } from './hub-router.ts';
@@ -40,6 +41,11 @@ const adminRouter = t.router({
     paused: takeover.paused,
     recording: !!recorder.current,
   })),
+  jobs: t.router({
+    list: t.procedure.query(() => { const l = queue!.list(); queue!.look_at(); return l; }),
+    poke: t.procedure.mutation(() => { void queue!.poke(); }),
+    change: t.procedure.input(z.object({ id: z.string(), to: z.enum(['reopen', 'close', 'retry', 'drop']) })).mutation(({ input }) => queue![input.to](input.id)),
+  }),
   stop: t.procedure.mutation(() => stopAll('sutradhar stop')),
   pause: t.procedure.mutation(() => pause('sutradhar pause')),
   handback: t.procedure.mutation(() => handback('sutradhar handback')),
@@ -276,10 +282,13 @@ export async function runDaemon() {
   log({ event: 'daemon-start', pid: process.pid, activated: Object.keys(fds) });
   console.error(`sutradhar daemon listening on ${paths.socket} (MCP sessions on ${paths.mcpSocket})${fds.main !== undefined || fds.mcp !== undefined ? ' (from systemd)' : ''}`);
 
+  startQueue();
+
   let stopping = false;
   const quit = async () => {
     if (stopping) return;
     stopping = true;
+    queue?.stop();
     // 1. No new connections, no new calls (they're told they did not run).
     draining.on = true;
     server.close();

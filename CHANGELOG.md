@@ -5,6 +5,7 @@
 - **What agents cost you, measured.** The log now keeps how big each answer was and which `act`s had a failed step (they counted as fine), and `sutradhar log --sum` adds it up by tool.
 - **Screenshots cost less than half**: they are about 1,000 pixels wide now (`detail: "high"` for the 1,600 of before), and say by how much to multiply a point to click it. In Chrome the size limit had never worked for a normal screenshot: a big window came whole, twice as large again on a sharp display.
 - Notes about a site are shown once per session, then one line says where they are.
+- **A queue for work nobody watches** (`sutradhar job add … -- COMMAND`, `sutradhar jobs`): one job after another in your browser, each kept on disk until it is done or you were told. It survives a restart of sutradhar, a crash of the job and a full disk; Stop holds it until you carry on (ADR 5). Nothing uses it yet.
 
 ## 0.1.15 (2026-12-27)
 

@@ -53,6 +53,14 @@ describe('the bar', () => {
     b.calls.clear(); expect(watchTarget([b, a], [])?.tab).toBe(1);
     expect(watchTarget([], [])).toBeUndefined();
   });
+  it('the queue: red when a job did not work, the job that runs, and what is next', () => {
+    const job = (o: any) => ({ id: 'x', title: 'Post 12', next_at: NOW + 3_600_000, ...o });
+    const bad = barState(NOW, [], [], false, { failed: [job({ last_error: 'ended with 1' })] } as any);
+    expect(bad.class).toBe('waiting'); expect(bad.tooltip).toMatch(/Didn’t work: Post 12[\s\S]*ended with 1.*sutradhar jobs/);
+    const runs = barState(NOW, [], [], false, { failed: [], running: job({}), next: job({ title: '<b>Next</b>' }) } as any);
+    expect(runs).toMatchObject({ class: 'working', text: ' ' }); expect(runs.tooltip).toMatch(/Job: Post 12\nNext: &lt;b&gt;Next/);
+    expect(barState(NOW, [], [], false, { failed: [], next: job({}) } as any).class).toBe('none');   // waiting for its hour is no news
+  });
   it('the file follows, and clears itself when the last call is long past', async () => {
     D.sessions.set('kirti#1', sess({ started: Date.now(), lastUsed: Date.now() }) as any);
     writeBar(); expect(read().class).toBe('working');

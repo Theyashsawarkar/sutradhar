@@ -41,10 +41,11 @@ export function noteCall(s: Session, tool: string, detail: Record<string, unknow
 
 const active = (s: Session, now: number) => !s.stopped && (s.calls.size > 0 || (s.tabs.size > 0 && now - (s.lastUsed ?? s.started) < LINGER_MS));
 
-export function barState(now = Date.now(), sessions: Iterable<Session> = D.sessions.values(), gates: Iterable<Gate> = D.gates.values(), paused = takeover.paused): Bar {
+export function barState(now = Date.now(), sessions: Iterable<Session> = D.sessions.values(), gates: Iterable<Gate> = D.gates.values(), paused = takeover.paused, jobs = D.jobs?.()): Bar {
   const work = [...sessions].filter((s) => active(s, now));
   const wait = [...gates];
-  const kind: Bar['class'] = wait.length ? 'waiting' : paused && work.length ? 'paused' : work.length ? 'working' : 'none';
+  const { running, failed = [], next } = jobs ?? {};
+  const kind: Bar['class'] = wait.length || failed.length ? 'waiting' : paused && work.length ? 'paused' : work.length || running ? 'working' : 'none';
   if (kind === 'none') return { text: '', class: 'none', alt: 'none', tooltip: '' };
   const lines = [{ waiting: '<b>Sutradhar needs you</b>', paused: '<b>Sutradhar is paused</b>, you have control', working: '<b>Sutradhar is working</b>' }[kind]];
   for (const g of wait.slice(0, 5)) {
@@ -57,8 +58,11 @@ export function barState(now = Date.now(), sessions: Iterable<Session> = D.sessi
     if (s.why) lines.push(`    ${esc(cut(s.why, 70))}`);
   }
   if (work.length > 6) lines.push(`and ${work.length - 6} more`);
+  for (const f of failed.slice(0, 3)) lines.push(`● Didn’t work: ${esc(cut(f.title, 60))}`, `    ${esc(cut(f.last_error ?? '', 70))}  ·  sutradhar jobs`);
+  if (running) lines.push(`Job: ${esc(cut(running.title, 60))}`);
+  if (next) lines.push(`Next: ${esc(cut(next.title, 60))}  ·  ${clock(next.next_at)}`);
   lines.push(`<small>Click: ${kind === 'waiting' ? 'go to the tab that waits' : 'watch it work'}  ·  right click: ${paused ? 'hand back' : 'take over'}</small>`);
-  const n = kind === 'waiting' ? wait.length : work.length;
+  const n = kind === 'waiting' ? wait.length + failed.length : Math.max(work.length, running ? 1 : 0);
   return { text: n > 1 ? ` ${n}` : ' ', class: kind, alt: kind, tooltip: lines.join('\n') };
 }
 

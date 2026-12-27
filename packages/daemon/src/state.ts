@@ -1,5 +1,6 @@
 // The daemon's memory: connected browsers, agent sessions, waiting gates.
 
+import type { Job } from './jobs.ts';
 import { appendFileSync, chmodSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { TRPCClient } from '@trpc/client';
@@ -103,6 +104,10 @@ export const D = {
   /** How often they did: a call begun before a Stop never goes on after it, also when they resume. */
   stops: 0,
   seq: 0,
+  /** The queue, for the status bar (runner.ts). */
+  jobs: undefined as undefined | (() => { running?: Job; failed: Job[]; next?: Job }),
+  /** Told when Stop or Take over begins (and why), and when the user carries on: the queue is held meanwhile. */
+  onHold: (_why: 'stop' | 'pause' | undefined) => {},
   started: Date.now(),
   /** In every session's id, so an id is never used by two agents, also across restarts (the extension remembers a tab's owner by it). */
   tag: Math.floor(Date.now() / 1000 - 1_735_689_600).toString(36),

@@ -9,6 +9,7 @@ import { agentClient, connectRaw } from './client.ts';
 import type { AdminRouter } from './daemon.ts';
 import { CHROMIUM_DIRS, extensionHelp, GECKO_DIRS, HOST_NAME, install, root, uninstall } from './install.ts';
 import { paths } from './paths.ts';
+import { addJob, type JobSpec } from './jobs.ts';
 import { logSummary, readLog } from './state.ts';
 
 const VERSION = process.env.SUTRADHAR_VERSION ?? '0.1.0';
@@ -25,6 +26,9 @@ const HELP = `sutradhar ${VERSION}: lets AI agents use your real browser (Chrome
   sutradhar bar                 what it's doing now, as JSON for a status bar (waybar)
   sutradhar record start|stop [--webm]
                                 film sutradhar's tab (pointer and captions included)
+  sutradhar jobs                what runs, waits and went wrong in the queue
+  sutradhar job add ID [--title T] [--at TIME] [--timed] [--kind K] [--limit MIN] [--tries N] -- COMMAND…
+                                queue work for the user's browser (job retry | drop | close ID)
   sutradhar log [-n N]          recent actions, newest last
   sutradhar log --sum [DAYS]    what the calls cost, by tool (7 days)
   sutradhar call TOOL [JSON]    call a tool as an agent would ("sutradhar tools" lists them)
@@ -45,6 +49,27 @@ async function admin() {
   sock.setEncoding('utf8');
   sock.on('data', createLineReader((l) => peer.handle(JSON.parse(l))));
   return { client: peer.client, done: () => sock.destroy() };
+}
+
+/** sutradhar job …: adding needs no daemon (one that starts later reads the folder); everything else is the daemon's to change. */
+async function job([what, ...rest]: string[]): Promise<string> {
+  const daemon = async <T>(fn: (c: NonNullable<Awaited<ReturnType<typeof admin>>>['client']) => Promise<T>) => { const a = await admin(); if (!a) throw new Error('daemon not running: try again when it is'); try { return await fn(a.client); } finally { a.done(); } };
+  if (what === 'poke') { await daemon((c) => c.jobs.poke.mutate()).catch(() => {}); return ''; }
+  if (what === 'retry' || what === 'drop' || what === 'close') { const id = rest[0]; if (!id) throw new Error(`usage: sutradhar job ${what} ID`); return daemon((c) => c.jobs.change.mutate({ id, to: what })); }
+  if (what !== 'add') throw new Error('usage: sutradhar job add ID [--title T] [--at TIME] [--timed] [--kind K] [--site HOST]… [--limit MIN] [--tries N] [--owner NAME] [--reopen] -- COMMAND…');
+  const cut = rest.indexOf('--'), opts = cut < 0 ? rest : rest.slice(0, cut), cmd = cut < 0 ? [] : rest.slice(cut + 1), id = opts.shift() ?? '';
+  const spec: JobSpec = { id, title: id, cmd, sites: [] };
+  let reopen = false;
+  while (opts.length) {
+    const o = opts.shift()!, v = () => { const x = opts.shift(); if (x === undefined) throw new Error(`${o} needs a value`); return x; };
+    if (o === '--title') spec.title = v(); else if (o === '--timed') spec.class = 'timed'; else if (o === '--kind') spec.kind = v(); else if (o === '--owner') spec.owner = v();
+    else if (o === '--site') spec.sites!.push(v()); else if (o === '--limit') spec.limit_min = Number(v()); else if (o === '--tries') spec.max_tries = Number(v()); else if (o === '--reopen') reopen = true;
+    else if (o === '--at') { const t = v(); spec.not_before = /^\d{10}$/.test(t) ? +t * 1000 : /^\d{13}$/.test(t) ? +t : Date.parse(t); } else throw new Error(`unknown option ${o}`);
+  }
+  const { added, state } = addJob(spec);
+  if (!added && reopen && state === 'done') { await daemon((c) => c.jobs.change.mutate({ id, to: 'reopen' })); return `${id}: queued again`; }
+  await daemon((c) => c.jobs.poke.mutate()).catch(() => {});   // it's on disk: a daemon that isn't there finds it later
+  return added ? `${id}: queued` : `${id}: already queued (${state})`;
 }
 
 async function main(argv: string[]) {
@@ -120,6 +145,12 @@ async function main(argv: string[]) {
       await (a.client as any)[what].mutate();
       console.log(what === 'pause' ? 'paused: you have control (sutradhar handback gives it back)' : 'handed back: sutradhar carries on'); a.done(); return;
     }
+    case 'jobs': {
+      const a = await admin();
+      if (!a) throw new Error('daemon not running (systemctl --user start sutradhar)');
+      console.log(await a.client.jobs.list.query()); a.done(); return;
+    }
+    case 'job': console.log(await job(rest)); return;
     case 'browser': {
       const a = await admin();
       if (!a) throw new Error('daemon not running (systemctl --user start sutradhar)');

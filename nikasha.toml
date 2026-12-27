@@ -8,8 +8,8 @@ quick = true
 timeout = 300
 
 [[check]]
-name = "end to end: host, sessions, browsers"
-run = "node --test tests/e2e/host.test.mjs tests/e2e/mcp.test.mjs tests/e2e/mcp-pipe.test.mjs tests/e2e/browsers.test.mjs"
+name = "end to end: host, sessions, browsers, jobs"
+run = "node --test tests/e2e/host.test.mjs tests/e2e/mcp.test.mjs tests/e2e/mcp-pipe.test.mjs tests/e2e/browsers.test.mjs tests/e2e/jobs.test.mjs"
 quick = true
 timeout = 300
 

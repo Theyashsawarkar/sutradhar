@@ -84,6 +84,10 @@ sutradhar watch               go to the tab that waits for you, else the one it&
 sutradhar pause | handback    take over (agents wait between steps) / give control back; pause --toggle does either
 sutradhar record start|stop [--webm]
                               film sutradhar&#x27;s tab (pointer and captions included)
+sutradhar jobs                what runs, waits and went wrong in the queue
+sutradhar job add ID [--title T] [--at TIME] [--timed] [--kind K] [--limit MIN] [--tries N] -- COMMAND…
+                              queue work for your browser: one job after another, none lost (exit 75: try again)
+sutradhar job retry|drop|close ID
 sutradhar log [-n N]          recent actions
 sutradhar log --sum [DAYS]    what the calls cost, by tool: how many, failed, size of the answers, time (7 days)
 sutradhar call TOOL [JSON]    call a tool as an agent would
