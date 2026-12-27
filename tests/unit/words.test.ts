@@ -30,6 +30,7 @@ describe('when a name says "pay"', () => {
   ];
   it('takes a short link at its word, and a news teaser not', () => {
     expect(pays('Proceed to checkout', 'link')).toBe(true);
+    for (const pay of ['Subscribe for ₹299 a month, cancel any time, first week free of charge', 'Buy Premium for a whole year at ₹999, all devices, cancel any time', '3 items · ₹1,299.00 including all taxes and delivery to you Checkout']) expect(pays(pay, 'link')).toBe(true);
     expect(pays('₹1,447 total for Blue running shoes for men, size 9 – Buy now', 'link')).toBe(true);
     expect(pays('Pay ₹1,447.00 securely with UPI, cards, wallets or net banking of any bank', 'link')).toBe(true);
     expect(pays('New water tariff Under the plan households would pay a little more for water', 'link')).toBe(false);

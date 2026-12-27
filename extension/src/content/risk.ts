@@ -139,6 +139,7 @@ export function saysSo(name: string, how: How, words: string): boolean {
   const n = name.replace(/\s+/g, ' ').trim().toLowerCase(), first = "^[^\\p{L}]*";
   if (how === 'control') return new RegExp(words, 'iu').test(n.slice(0, 120));
   if (how !== 'text' && n.length <= (how === 'link' ? 60 : 40)) return new RegExp(words, 'iu').test(n);
+  if (how === 'link') return new RegExp(`${first}(?:${words})|(?:${words})[^\\p{L}]*$`, 'iu').test(n);
   // From here on a word that names an entry as often as a deed doesn't count by itself (a row that says "Transfer").
   const act = `(?!(?:${ENTRY})[^\\p{L}]*$)(?:${words})`;
   if (how === 'text') return new RegExp(`${first}${act}[^\\p{L}]*$`, 'iu').test(n);
