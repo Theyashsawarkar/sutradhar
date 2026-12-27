@@ -42,6 +42,8 @@ export interface Session {
   detachedAt?: number;
   /** When it last called a tool: an hour without one and its tabs are closed (it keeps its session). */
   lastUsed?: number;
+  /** The sites whose notes it was shown. */
+  noted?: Set<string>;
   /** For the status bar (bar.ts): what it's doing, on which site, and why (the user's request). */
   doing?: string;
   site?: string;
@@ -120,9 +122,9 @@ export function log(entry: Record<string, unknown>) {
   } catch { /* logging never breaks an action */ }
 }
 
-/** What the calls of the last `days` cost, by tool: how many, how many failed (an act counts when one of its steps did), size of the answers, time. */
-export function logSummary(days = 7, now = Date.now()): { tool: string; calls: number; failed: number; chars: number; median: number; ms: number }[] {
-  const by = new Map<string, { calls: number; failed: number; chars: number[]; ms: number[] }>();
+/** What the calls of the last `days` cost, by tool: how many, how many failed (an act counts when one of its steps did), what the answers cost (tokens, about), time. */
+export function logSummary(days = 7, now = Date.now()): { tool: string; calls: number; failed: number; tokens: number; median: number; ms: number }[] {
+  const by = new Map<string, { calls: number; failed: number; tokens: number[]; ms: number[] }>();
   for (const f of [logFile() + '.1', logFile()]) {
     let text = '';
     try { text = readFileSync(f, 'utf8'); } catch { continue; }
@@ -130,16 +132,17 @@ export function logSummary(days = 7, now = Date.now()): { tool: string; calls: n
       let e: any;
       try { e = JSON.parse(line); } catch { continue; }
       if (!e.tool || !(Date.parse(e.time) > now - days * 86400000)) continue;
-      const t = by.get(e.tool) ?? { calls: 0, failed: 0, chars: [], ms: [] };
+      const t = by.get(e.tool) ?? { calls: 0, failed: 0, tokens: [], ms: [] };
       t.calls++; if (!e.ok || e.failed) t.failed++;
-      if (e.chars !== undefined) t.chars.push(e.chars);
+      // Claude's: 2.2 characters or 750 of a picture's pixels to a token (measured in sutradhar-optimization.md)
+      if (e.chars !== undefined) t.tokens.push(Math.round(e.chars / 2.2 + (e.px ?? 0) / 750));
       if (e.ms !== undefined) t.ms.push(e.ms);
       by.set(e.tool, t);
     }
   }
   const middle = (a: number[]) => a.sort((x, y) => x - y)[a.length >> 1] ?? 0;
-  return [...by].map(([tool, t]) => ({ tool, calls: t.calls, failed: t.failed, chars: t.chars.reduce((n, x) => n + x, 0), median: middle(t.chars), ms: middle(t.ms) }))
-    .sort((a, b) => b.chars - a.chars || b.calls - a.calls);
+  return [...by].map(([tool, t]) => ({ tool, calls: t.calls, failed: t.failed, tokens: t.tokens.reduce((n, x) => n + x, 0), median: middle(t.tokens), ms: middle(t.ms) }))
+    .sort((a, b) => b.tokens - a.tokens || b.calls - a.calls);
 }
 
 export function readLog(limit = 50, session?: string): any[] {

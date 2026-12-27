@@ -21,10 +21,10 @@ export const browserProc = t.procedure.use(({ ctx, next, path }) => {
 });
 
 /** What an answer costs the agent that reads it: its characters. (A picture's go by its size, not its bytes.) */
-export function answerSize(data: unknown): { chars: number } {
+export function answerSize(data: unknown): { chars: number; px?: number } {
   if (typeof data === 'string') return { chars: data.length };
-  const { image, ...rest } = (data ?? {}) as { image?: unknown };
-  return { chars: Object.values(rest).some((v) => v !== undefined) ? JSON.stringify(rest).length : 0 };
+  const { image, ...rest } = (data ?? {}) as { image?: { width?: number; height?: number } };
+  return { ...(image?.width && image.height ? { px: image.width * image.height } : {}), chars: Object.values(rest).some((v) => v !== undefined) ? JSON.stringify(rest).length : 0 };
 }
 
 /** Only an agent connection may call the agent API. */

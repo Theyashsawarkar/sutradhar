@@ -165,18 +165,11 @@ export async function type(tabId: number, text: string, delay = 0, again: () => 
   await landed();
 }
 
-export async function screenshot(tabId: number, opts: { full?: boolean; clip?: { x: number; y: number; width: number; height: number }; format: 'png' | 'jpeg'; quality?: number; maxWidth?: number }) {
-  let clip = opts.clip ? { ...opts.clip, scale: 1 } : undefined;
-  if (opts.full) {
-    const m = await send(tabId, 'Page.getLayoutMetrics');
-    const cs = m.cssContentSize ?? m.contentSize;
-    clip = { x: 0, y: 0, width: Math.min(cs.width, 4000), height: Math.min(cs.height, 16000), scale: 1 };
-  }
-  if (clip && opts.maxWidth && clip.width > opts.maxWidth) clip.scale = opts.maxWidth / clip.width;
+export async function screenshot(tabId: number, opts: { full?: boolean; clip: { x: number; y: number; width: number; height: number; scale: number }; format: 'png' | 'jpeg'; quality?: number }) {
   return drawing(tabId, async () => {
     const r = await send(tabId, 'Page.captureScreenshot', {
       format: opts.format, quality: opts.format === 'jpeg' ? opts.quality ?? 80 : undefined,
-      clip, captureBeyondViewport: !!opts.full,
+      clip: opts.clip, captureBeyondViewport: !!opts.full,
     });
     return r.data as string;
   });

@@ -101,7 +101,7 @@ export function launchChromium(sb, startUrl = 'about:blank') {
   const p = start('chromium', [
     '--headless=new', `--user-data-dir=${profile}`, `--load-extension=${ext}`, `--disable-extensions-except=${ext}`,
     '--disable-features=DisableLoadExtensionCommandLineSwitch', '--no-first-run', '--no-default-browser-check',
-    '--window-size=1280,900', '--disable-gpu', startUrl,
+    '--window-size=1280,900', '--disable-gpu', ...(process.env.E2E_DPR ? [`--force-device-scale-factor=${process.env.E2E_DPR}`] : []), startUrl,
   ], { env: sb.env, stdio: ['ignore', 'ignore', 'pipe'] });
   let err = '';
   p.stderr.on('data', (d) => { err += d; });
@@ -115,6 +115,7 @@ export function launchGecko(sb, binary, startUrl = 'about:blank', headless = tru
   copyFileSync(join(ROOT, 'dist', 'sutradhar-firefox.xpi'), join(profile, 'extensions', 'sutradhar@theyashsawarkar.github.io.xpi'));
   writeFileSync(join(profile, 'user.js'), [
     'user_pref("xpinstall.signatures.required", false);',
+    ...(process.env.E2E_DPR ? [`user_pref("layout.css.devPixelsPerPx", "${process.env.E2E_DPR}");`] : []),
     'user_pref("extensions.autoDisableScopes", 0);',
     'user_pref("extensions.enabledScopes", 15);',
     'user_pref("extensions.startupScanScopes", 15);',

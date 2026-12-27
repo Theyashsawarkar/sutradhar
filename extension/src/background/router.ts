@@ -60,18 +60,16 @@ async function screenshot(input: { tab: number; full?: boolean; ref?: string; fo
     const g2 = await content(input.tab, 0, 'geometry');
     clip = { x: pr.rect.x + g2.scrollX, y: pr.rect.y + g2.scrollY, width: Math.max(1, pr.rect.width), height: Math.max(1, pr.rect.height) };
   }
-  if (!isGecko) {
-    const data = await cdp.screenshot(input.tab, { full: input.full, clip, format, quality: input.quality, maxWidth: input.maxWidth ?? 1600 });
-    return { mime: `image/${format}`, data };
-  }
-  const opts: any = { format, quality: input.quality ?? 85 };
-  if (clip) opts.rect = clip;
-  else if (input.full) opts.rect = { x: 0, y: 0, width: g.scrollWidth, height: Math.min(g.scrollHeight, 16000) };
-  const width = opts.rect?.width ?? g.innerWidth;
-  const maxW = input.maxWidth ?? 1600;
-  opts.scale = Math.min(1, maxW / (width * g.dpr)) ;
+  // The part of the page it shows, in the page's pixels, and how much smaller the picture is: never larger, so a picture
+  // costs the same on a sharp display.
+  const part = clip ?? (input.full ? { x: 0, y: 0, width: g.scrollWidth, height: Math.min(g.scrollHeight, 16000) } : { x: g.scrollX, y: g.scrollY, width: g.innerWidth, height: g.innerHeight });
+  const scale = Math.min(1, (input.maxWidth ?? 1600) / part.width);
+  const size = { width: Math.round(part.width * scale), height: Math.round(part.height * scale), of: { width: Math.round(part.width), height: Math.round(part.height) } };
+  if (!isGecko) return { mime: `image/${format}`, data: await cdp.screenshot(input.tab, { full: input.full, clip: { ...part, scale: scale / g.dpr }, format, quality: input.quality }), ...size };
+  const opts: any = { format, quality: input.quality ?? 85, scale };
+  if (clip || input.full) opts.rect = part;
   const url: string = await ext.tabs.captureTab(input.tab, opts);
-  return { mime: `image/${format}`, data: url.slice(url.indexOf(',') + 1) };
+  return { mime: `image/${format}`, data: url.slice(url.indexOf(',') + 1), ...size };
 }
 
 /** Takes sutradhar's marks (glow, pill, card) off a tab it gives back. */

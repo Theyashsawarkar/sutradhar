@@ -144,8 +144,8 @@ async function main(argv: string[]) {
     }
     case 'log': {
       if (rest[0] === '--sum') {
-        console.log('tool             calls  failed  characters  median  median ms');
-        for (const t of logSummary(+rest[1] || 7)) console.log(`${t.tool.padEnd(16)}${String(t.calls).padStart(6)}${String(t.failed).padStart(8)}${String(t.chars).padStart(12)}${String(t.median).padStart(8)}${String(t.ms).padStart(11)}`);
+        console.log('tool             calls  failed      tokens  median  median ms');
+        for (const t of logSummary(+rest[1] || 7)) console.log(`${t.tool.padEnd(16)}${String(t.calls).padStart(6)}${String(t.failed).padStart(8)}${String(t.tokens).padStart(12)}${String(t.median).padStart(8)}${String(t.ms).padStart(11)}`);
         return;
       }
       const n = rest[0] === '-n' ? +rest[1] : 40;

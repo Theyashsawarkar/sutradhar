@@ -1,9 +1,20 @@
 // The same end-to-end checks for every browser engine.
 
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { agent, fixtures, ROOT, sandbox, startDaemon, until } from './harness.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+
+const pngSize = (b64) => { const b = Buffer.from(b64, 'base64'); return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) }; };
+/** The middle of what is pure red in a PNG. */
+function findRed(b64, { width }) {
+  const px = execFileSync('ffmpeg', ['-v', 'error', '-i', '-', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { input: Buffer.from(b64, 'base64'), maxBuffer: 1e8 });
+  let n = 0, x = 0, y = 0;
+  for (let i = 0; i < px.length; i += 3) if (px[i] > 240 && px[i + 1] < 20 && px[i + 2] < 20) { n++; x += (i / 3) % width; y += Math.floor(i / 3 / width); }
+  if (!n) throw new Error('nothing red in the picture');
+  return { x: x / n, y: y / n };
+}
 
 const ONLY = process.env.E2E_ONLY ? new RegExp(process.env.E2E_ONLY, 'i') : null;
 const only = (t, name, fn) => t.test(name, { skip: !!(ONLY && !ONLY.test(name) && name !== 'connects and navigates') }, fn);
@@ -203,6 +214,20 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     assert.ok(shot.image.data.length > 1000);
     const full = await c.screenshot.query({ full: true, format: 'png' });
     assert.equal(full.image.mime, 'image/png');
+    // A picture is about 1,000 wide on any display, shows where the page is scrolled to, and its scale hits the point it shows.
+    await c.navigate.mutate({ url: site.url + '/point.html' });
+    const view = JSON.parse(await c.eval_js.mutate({ why: 'test', code: '({ w: innerWidth, h: innerHeight })' }));
+    for (const [detail, most] of [['normal', 1024], ['high', 1600]]) {
+      const p = await c.screenshot.query({ format: 'png', detail }), size = pngSize(p.image.data), wide = Math.min(most, view.w);
+      assert.ok(Math.abs(size.width - wide) <= 1, `${detail}: ${size.width} wide, not ${wide}`);
+      assert.ok(Math.abs(p.image.width - size.width) <= 1); assert.ok(Math.abs(p.image.height - size.height) <= 1);
+      if (view.w <= most) { assert.equal(p.note, undefined); continue; }
+      const k = +/by ([\d.]+)$/.exec(p.note)[1], red = findRed(p.image.data, size);
+      await act([{ do: 'click', x: Math.round(red.x * k), y: Math.round(red.y * k) }]);
+      assert.match(await page(), /hit 1/);
+    }
+    const el = await c.screenshot.query({ format: 'png', ref: /button "Point".*?\[ref=(e\d+)\]/.exec(await snap())[1] });
+    assert.deepEqual([pngSize(el.image.data).width, el.note], [40, undefined]);
   });
 
   await only(t, 'payment fields and pay buttons are handed to the user', async () => {

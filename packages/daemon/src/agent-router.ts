@@ -146,6 +146,19 @@ export function actLimit(steps: { do: string; ms?: number; timeout?: number; val
   return steps.reduce((n, x) => n + (x.ms ?? 0) + (x.timeout ?? 0) + [x, ...(x.fields ?? [])].reduce((m, f) => m + typingMs(f.value, x.trusted), 0) + 5000, base);
 }
 
+/** A picture smaller than the page it shows says so: act's x and y are the page's own pixels. (An extension before 0.1.16 doesn't tell.) */
+export function pictureScale(p: { width?: number; of?: { width: number; height: number } }) {
+  return p.width && p.of && p.width < p.of.width ? `the page is ${p.of.width}×${p.of.height}: to click a point of this picture, multiply its x and y by ${(p.of.width / p.width).toFixed(2)}` : '';
+}
+
+/** What earlier runs learned on this site comes with its first page; after that one line says where it is (a subagent may share the session). */
+function notesOnce(s: Session, url: string) {
+  const all = formatNotes(url), site = siteKey(url);
+  if (!all || !(s.noted ??= new Set()).has(site)) { if (all) s.noted!.add(site); return all; }
+  const n = readNotes(url).length;
+  return `\n(${n} note${n === 1 ? '' : 's'} for ${site}: see site_notes)`;
+}
+
 /** An act can answer and still have failed: how many of its steps, and why the first one did. */
 export function failedSteps(r: unknown): { failed?: number; why?: string } {
   const steps = (r as { results?: { do: string; ok: boolean; gate?: string; error?: string }[] } | null)?.results;
@@ -351,7 +364,7 @@ export const agentRouter = t.router({
           const info = await b.client.tabs.navigate.mutate({ tab, url, action: input.action });
           // What earlier runs learned on this site comes with the page.
           if (info.failed) return `couldn't load ${url ?? info.url}: ${info.failed}`;
-          return `${info.status === 'complete' ? 'loaded' : 'still loading'}: ${info.title} — ${info.url}${formatNotes(info.url)}`;
+          return `${info.status === 'complete' ? 'loaded' : 'still loading'}: ${info.title} — ${info.url}${notesOnce(s, info.url)}`;
         } finally { await outside(() => b.client.ui.acting.mutate({ tab, session: s.id, on: false })).catch(() => {}); }
       });
     }),
@@ -371,15 +384,17 @@ export const agentRouter = t.router({
       return (await call(s, 'page_text', { tab }, () => b.client.page.text.query({ ...input, tab }))).markdown;
     }),
 
-  screenshot: agentProc.meta({ description: 'Screenshot the visible page, the full page, or one element (ref).' })
-    .input(z.object({ ...TabArg, full: z.boolean().optional(), ref: z.string().optional(), format: z.enum(['png', 'jpeg']).optional(), save: z.string().optional().describe('Also save to this path') }))
+  screenshot: agentProc.meta({ description: 'Screenshot the visible page, the full page, or one element (ref). About 1,000 pixels wide; detail "high" (1,600) costs more than twice as much: for small text or judging a design.' })
+    .input(z.object({ ...TabArg, full: z.boolean().optional(), ref: z.string().optional(), format: z.enum(['png', 'jpeg']).optional(), detail: z.enum(['normal', 'high']).optional(), save: z.string().optional().describe('Also save to this path, in high detail') }))
     .query(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
-      const img = await call(s, 'screenshot', { tab }, () => b.client.page.screenshot.query({ tab, full: input.full, ref: input.ref, format: input.format ?? 'jpeg', quality: 80 }));
+      const shoot = (maxWidth: number) => b.client.page.screenshot.query({ tab, full: input.full, ref: input.ref, format: input.format ?? 'jpeg', quality: 80, maxWidth });
       const save = input.save && here(s, input.save);
-      if (save) writeFileSync(save, Buffer.from(img.data, 'base64'));
+      const img = await call(s, 'screenshot', { tab }, () => shoot(input.detail === 'high' ? 1600 : 1024));
+      if (save) writeFileSync(save, Buffer.from((input.detail === 'high' ? img : await shoot(1600)).data, 'base64'));
       frame(tab, img.data);
-      return { image: img, note: save ? `saved to ${save}` : undefined };
+      const note = [save && `saved to ${save}`, !input.full && !input.ref && pictureScale(img)].filter(Boolean).join('\n');
+      return { image: img, note: note || undefined };
     }),
 
   find: agentProc.meta({ description: 'Find elements by visible text, accessible name, role or CSS selector. Returns refs for act.', untrusted: true })
