@@ -1,4 +1,5 @@
 <!doctype html><html><head><meta charset="utf-8"><title>Publish</title></head>
 <body><button id="go">Go on</button> <p>count <b id="n"></b></p>
 <script>const n = +(new URLSearchParams(location.search).get('n') || 0); document.getElementById('n').textContent = 'n' + n;
-document.getElementById('go').onclick = () => { location.search = '?n=' + (n + 1); };</script></body></html>
+const late = +(new URLSearchParams(location.search).get('late') || 0), go = () => { location.search = '?n=' + (n + 1); };
+document.getElementById('go').onclick = () => (late ? setTimeout(go, late) : go());</script></body></html>

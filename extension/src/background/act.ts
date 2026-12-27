@@ -125,6 +125,9 @@ async function judge(ctx: ActContext, at: Reach, keys?: KeyKind[], frameId = 0):
   return found.find((x) => x.risk.level === 'handoff') ?? found.find((x) => x.risk.level === 'approve') ?? found[0];
 }
 
+/** Marks the moment before something is pressed: what the tab does from here on is its answer. */
+function pressing(ctx: ActContext) { ctx.navs = navs.get(ctx.tabId) ?? 0; ctx.begun = begun.get(ctx.tabId) ?? 0; ctx.t0 = Date.now(); }
+
 /** Nothing goes out under a card that waits for the user, nor after Stop. */
 function free(ctx: ActContext) {
   if (ctx.signal?.aborted || (ctx.gen !== undefined && S.stopGen !== ctx.gen)) throw new Held({ do: ctx.step!.do, ok: false, gate: 'stopped', note: 'stopped by the user' });
@@ -135,7 +138,7 @@ async function checkpoint(ctx: ActContext, at: Reach, keys?: KeyKind[]): Promise
   for (let i = 0; i < 3; i++) {
     const j = await judge(ctx, at, keys);
     const name = j.risk.what ?? j.what;
-    if (j.risk.level === 'none' || (j.risk.level === 'approve' && ctx.yes === name)) { free(ctx); return j; }
+    if (j.risk.level === 'none' || (j.risk.level === 'approve' && ctx.yes === name)) { free(ctx); pressing(ctx); return j; }
     const stop = await gate(ctx, ctx.step!, { frameId: j.frameId, target: {}, p: j as unknown as Prepared, gx: NaN, gy: NaN });
     if (stop) throw new Held(stop);
     // Said yes to: look again, minutes may have passed.
@@ -389,11 +392,12 @@ async function readFiles(paths: string[]) {
  * the page is asked whether it's leaving; one that changed nothing and asks for nothing gets a little longer.
  */
 async function settle(ctx: ActContext) {
+  // (The time is the press's, not the step's: what was typed before it changed the page too.)
   for (let i = 0; i < 4; i++) {
     await sleep(30);
-    const page = await quick<{ leaving: boolean; changed: boolean }>(ctx.tabId, 0, 'since', { ms: Date.now() - ctx.t0! });
+    const page = await quick<{ fresh: boolean; leaving: boolean; changed: boolean }>(ctx.tabId, 0, 'since', { ms: Date.now() - ctx.t0! });
     const tab = await ext.tabs.get(ctx.tabId).catch(() => null);
-    const gone = !page || page.leaving || tab?.status === 'loading' || (begun.get(ctx.tabId) ?? 0) > ctx.begun! || (navs.get(ctx.tabId) ?? 0) > ctx.navs!;
+    const gone = !page || page.fresh || page.leaving || tab?.status === 'loading' || (begun.get(ctx.tabId) ?? 0) > ctx.begun! || (navs.get(ctx.tabId) ?? 0) > ctx.navs!;
     if (gone) { await waitLoad(ctx.tabId, 15000, ctx.navs).catch(() => {}); return; }
     if (page.changed && !S.net.get(ctx.tabId)?.inflight.size) return;
   }
@@ -404,7 +408,7 @@ const hasTarget = (s: any) => s.ref || s.selector || s.text || (s.x !== undefine
 export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> {
   const ok = (note: string): StepResult => ({ do: step.do, ok: true, note });
   ctx.step = step; ctx.yes = undefined;
-  ctx.navs = navs.get(ctx.tabId) ?? 0; ctx.begun = begun.get(ctx.tabId) ?? 0; ctx.t0 = Date.now();
+  pressing(ctx);
   free(ctx);
   switch (step.do) {
     case 'wait': {

@@ -361,6 +361,9 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
       assert.match(r, /now: Wizard step 3/, `${how}, ${wait} ms: ${r}`);
       assert.match(await page(), /got: one\\?\|two/, `${how}, ${wait} ms`);
     }
+    // and a page that leaves on its own a moment after the click (Firefox slows a background page's timers to one a second)
+    await c.navigate.mutate({ url: site.url + '/once.html?late=60' });
+    if (engine !== 'gecko') assert.match(await act([{ do: 'click', selector: '#go' }]), /now: Publish — .*n=1/);
   });
 
   await only(t, 'dates, colours, sliders; pages laid out the modern way; honest answers', async () => {

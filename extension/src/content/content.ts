@@ -10,7 +10,7 @@ import {
 import { DEFAULT_RISK, keyRisk, stepRisk, type KeyKind, type Risk, type RiskConfig } from './risk.ts';
 import { caption, cursorPos, keyChip, makeWay, moveCursor, noteStepTarget, restCursor, setOverlay } from './overlay.ts';
 import { hookFirefoxPage, listenForErrors, listenToMainWorld, state } from './hooks.ts';
-import { allElements, deepActive, describe, holdsPage, refFor } from './dom.ts';
+import { allElements, deepActive, describe, holdsPage, ours, refFor } from './dom.ts';
 
 declare const chrome: any;
 const ext: any = (globalThis as any).browser ?? chrome;
@@ -39,7 +39,11 @@ function start() {
   state.onDialog = (d) => { try { ext.runtime.sendMessage({ type: 'event', kind: 'dialog', data: d }); } catch { /* */ } };
 
   const watch = () => {
-    new MutationObserver((list) => { mutations += list.length; changedAt = performance.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    new MutationObserver((list) => { 
+      // Not our own pointer and glow.
+      const theirs = list.filter((m) => !(m.target instanceof Element && ours(m.target)) && ![...m.addedNodes, ...m.removedNodes].some((x) => x instanceof Element && ours(x))).length;
+      if (theirs) { mutations += theirs; changedAt = performance.now(); }
+    }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   };
   if (document.documentElement) watch(); else document.addEventListener('DOMContentLoaded', watch, { once: true });
 
@@ -131,8 +135,8 @@ function start() {
     wait: async (a) => { const mine = stopFlag; return waitFor(a, () => stopFlag !== mine); },
     stop: () => { stopFlag++; return true; },
     changes: () => mutations,
-    /** Within the last `ms`: is this page on its way out, and did it change? */
-    since: (a) => ({ leaving: performance.now() - state.leftAt < a.ms, changed: performance.now() - changedAt < a.ms }),
+    /** Within the last `ms`: is this page on its way out, did it change, or is it a new one altogether? */
+    since: (a) => ({ fresh: performance.now() < a.ms, leaving: performance.now() - state.leftAt < a.ms, changed: performance.now() - changedAt < a.ms }),
     /** Fields the browser fills by value, not by keys. null: not one of them. */
     setValue: (a) => setValue(target(a.target), a.value),
     hosts: () => hosts(),
