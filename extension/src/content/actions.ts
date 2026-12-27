@@ -177,13 +177,15 @@ export function synthClick(el: Element, x: number, y: number, button: 'left' | '
       if (mods.length === 0 && i === 1 && typeof (t as HTMLElement).click === 'function') {
         // A label's control is clicked by the browser; where it isn't (Firefox, some hidden ones), it is here.
         const control = (t.closest('label') as HTMLLabelElement | null)?.control;
-        let reached = !control || control.contains(t), refused = false;
-        const saw = () => { reached = true; }, end = (e: Event) => { refused = e.defaultPrevented; };
+        let reached = !control || control.contains(t);
+        const saw = () => { reached = true; };
+        let event: Event | undefined;   // kept, and read after: the page may stop it on its way up
+        const keep = (e: Event) => { event = e; };
         control?.addEventListener('click', saw, { once: true, capture: true });
-        addEventListener('click', end, { once: true });
+        addEventListener('click', keep, { once: true, capture: true });
         (t as HTMLElement).click();
-        control?.removeEventListener('click', saw, true); removeEventListener('click', end);
-        if (!reached && !refused && t.closest('a[href],button') === null) { may(control!); control!.click(); }
+        control?.removeEventListener('click', saw, true); removeEventListener('click', keep, true);
+        if (!reached && !event?.defaultPrevented && t.closest('a[href],button') === null) { may(control!); control!.click(); }
       }
       else mouse(t, 'click', x, y, b, i, mods);
     } else if (b === 1) mouse(t, 'auxclick', x, y, b, i, mods);

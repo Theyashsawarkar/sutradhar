@@ -282,6 +282,8 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#cb').checked" }), 'true');
     assert.doesNotMatch(await act([{ do: 'check', selector: '#slow' }]), /FAILED/);
     assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#slow').checked + ',' + document.querySelector('#sent').textContent" }), '"true,1"');
+    await act([{ do: 'click', selector: '#own' }]);
+    assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#owncb').checked" }), 'true', 'a label the page handles itself, once');
     assert.doesNotMatch(await act([{ do: 'click', selector: '#corner' }]), /FAILED/, 'a button under the pill');
     assert.match(await said(), /corner/);
     const wrote = () => c.eval_js.mutate({ why: 'test', code: "document.querySelector('#ed').contentDocument.body.textContent" });

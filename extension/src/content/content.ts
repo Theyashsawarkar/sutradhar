@@ -55,7 +55,7 @@ function start() {
   const refuse = (r: Risk) => { if (r.level === 'handoff') throw new Error(`the page changed: this would now press ${r.what ?? 'something'}, which only the user does`); };
   const mine = (el: Element) => refuse(stepRisk('click', el, risk));
 
-  let reached = false;
+  let reached = false, unwatch = () => {};
   const ops: Record<string, (a: any) => unknown> = {
     ping: () => ({ url: location.href, top: window.top === window }),
     mode: (a) => { state.agent = !!a.agent; if (a.risk) risk = a.risk; return true; },
@@ -83,21 +83,23 @@ function start() {
       const el = target(a.target), c = ((el as HTMLLabelElement).control ?? el) as HTMLInputElement;
       const native = c.localName === 'input' && /^(checkbox|radio)$/.test(c.type);
       // `watch`: note whether a click reaches it from here on.
-      if (a.watch) { reached = false; c.addEventListener('click', () => { reached = true; }, { once: true, capture: true }); }
+      unwatch();
+      if (a.watch) { reached = false; const saw = () => { reached = true; }; c.addEventListener('click', saw, true); unwatch = () => c.removeEventListener('click', saw, true); }
       return { native, reached, on: native ? c.checked : c.getAttribute('aria-checked') === 'true' };
     },
     /** For a real double click, which can't wait for a check in between: a later press that became the user's is swallowed here. */
-    guardClicks: () => {
-      let first = true;
+    guardClicks: (a) => {
+      let first = true, left = a.count ?? 2;
       const guard = (e: Event) => {
         if (!e.isTrusted) return;
         const el = e.composedPath()[0];
         if (!first && el instanceof Element && stepRisk('click', el, risk).level === 'handoff') { e.preventDefault(); e.stopImmediatePropagation(); }
-        if (e.type === 'click') first = false;
+        if (e.type === 'click') { first = false; if (--left <= 0) setTimeout(off, 0); }   // the user's own next click is theirs
       };
       const kinds = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'];
       for (const k of kinds) addEventListener(k, guard, true);
-      setTimeout(() => { for (const k of kinds) removeEventListener(k, guard, true); }, 3000);
+      const off = () => { for (const k of kinds) removeEventListener(k, guard, true); };
+      setTimeout(off, 3000);
       return true;
     },
     pressControl: (a) => { const el = target(a.target), c = ((el as HTMLLabelElement).control ?? el) as HTMLElement; mine(c); c.click(); return true; },

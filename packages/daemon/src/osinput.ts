@@ -153,7 +153,7 @@ async function pointerDo(fn: (p: VirtualPointer) => Promise<void>, fallback: () 
   try {
     await withPointer(await layout(), fn);
   } catch (e) {
-    if (/virtual pointer|Wayland display/.test(String(e))) await fallback();
+    if (/virtual pointer|Wayland display|ENOENT|ECONNREFUSED/.test(String(e))) await fallback();
     else throw e;
   }
 }

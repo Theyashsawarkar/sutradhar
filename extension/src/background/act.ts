@@ -44,10 +44,16 @@ async function frameOrigin(tabId: number, frameId: number): Promise<Origin | nul
   return { x: parent.x + off.x * parent.sx, y: parent.y + off.y * parent.sy, sx: parent.sx * off.sx, sy: parent.sy * off.sy };
 }
 
+/** Asks a frame something small: none, when it can't be reached or takes long (a stuck ad must not hold up the page beside it). */
+const quick = <T>(tabId: number, frameId: number, op: string): Promise<T | undefined> => Promise.race([
+  ext.tabs.sendMessage(tabId, { to: 'content', op, args: {} }, { frameId }).then((r: any) => r?.value as T, () => undefined),
+  sleep(300).then(() => undefined),
+]);
+
 /** The element (of `slots`) that holds this frame: the one whose token it was handed. */
 async function holds(tabId: number, frameId: number, parent: number, slots: Slot[]): Promise<Slot | undefined> {
   for (let i = 0; i < 4 && slots.length; i++) {
-    const mine = await content<string[]>(tabId, frameId, 'token').catch(() => [] as string[]);
+    const mine = (await quick<string[]>(tabId, frameId, 'token')) ?? [];
     const slot = slots.find((x) => mine.includes(x.token));
     if (slot) return slot;
     if (i === 0) await content(tabId, parent, 'handAgain', { tokens: slots.map((x) => x.token) }).catch(() => {});
@@ -59,7 +65,7 @@ async function holds(tabId: number, frameId: number, parent: number, slots: Slot
 async function looksLike(tabId: number, f: { frameId: number; url: string }, slots: Slot[]): Promise<Slot | undefined> {
   const byUrl = slots.filter((x) => x.src === f.url);
   if (byUrl.length === 1) return byUrl[0];
-  const g = await content<{ innerWidth: number; innerHeight: number }>(tabId, f.frameId, 'geometry').catch(() => null);
+  const g = await quick<{ innerWidth: number; innerHeight: number }>(tabId, f.frameId, 'geometry');
   const fits = g ? slots.filter((x) => Math.abs(g.innerWidth - x.width) <= 1 && Math.abs(g.innerHeight - x.height) <= 1) : [];
   return fits.length === 1 ? fits[0] : undefined;
 }
@@ -67,14 +73,16 @@ async function looksLike(tabId: number, f: { frameId: number; url: string }, slo
 /** The frame an `<iframe>` in `parent` holds; when nothing says for sure, all it may be. */
 async function framesAt(tabId: number, parent: number, slot: Slot) {
   const kids = (await frames(tabId)).filter((f) => f.parentFrameId === parent);
-  const tokens = async (f: { frameId: number }) => (await content<string[]>(tabId, f.frameId, 'token').catch(() => [] as string[]));
   for (let i = 0; i < 4 && kids.length; i++) {
-    for (const f of kids) if ((await tokens(f)).includes(slot.token)) return [f];
+    // All at once, and the first that has it: nobody waits for the slow ones.
+    const it = await Promise.any(kids.map(async (f) => { if ((await quick<string[]>(tabId, f.frameId, 'token'))?.includes(slot.token)) return f; throw new Error('not it'); })).catch(() => undefined);
+    if (it) return [it];
     if (i === 0) await content(tabId, parent, 'handAgain', { tokens: [slot.token] }).catch(() => {});
     await sleep(15);
   }
   const out: typeof kids = [];
-  for (const f of kids) if (await looksLike(tabId, f, [slot])) out.push(f);
+  const like = await Promise.all(kids.map((f) => looksLike(tabId, f, [slot])));
+  kids.forEach((f, i) => { if (like[i]) out.push(f); });
   return out;
 }
 const inside = (at: { x: number; y: number }, o: Origin) => ({ x: (at.x - o.x) / o.sx, y: (at.y - o.y) / o.sy });
@@ -139,7 +147,7 @@ export async function clearInput(ctx: ActContext, a: { action: string; x?: numbe
   try {
     if (a.x !== undefined && a.y !== undefined) {
       const j = await checkpoint(ctx, { point: { x: a.x, y: a.y } });
-      if ((a.count ?? 1) > 1) await content(ctx.tabId, j.frameId, 'guardClicks');
+      if ((a.count ?? 1) > 1) await content(ctx.tabId, j.frameId, 'guardClicks', { count: a.count });
     }
     else if (a.action === 'type') await checkpoint(ctx, { focus: true }, textKinds(a.text ?? ''));
     else if (a.action === 'key' && keyKinds(a.keys ?? '').length) await checkpoint(ctx, { focus: true }, keyKinds(a.keys!));
@@ -276,7 +284,7 @@ async function clickAt(ctx: ActContext, loc: Located, step: { button?: 'left' | 
   await checkpoint(ctx, { frameId: loc.frameId, target: loc.target, px: loc.p.x, py: loc.p.y });
   const realClick = async () => {
     const j = await checkpoint(ctx, there);
-    if (count > 1) await content(ctx.tabId, j.frameId, 'guardClicks');
+    if (count > 1) await content(ctx.tabId, j.frameId, 'guardClicks', { count });
     await osInput(ctx, { action: 'click', x: loc.gx, y: loc.gy, button, count, modifiers: mods });
   };
   // Firefox's popup blocker drops synthetic clicks on new-tab links: open it as the click would.
