@@ -95,7 +95,8 @@ function sayLost(s: Session) {
   throw fail('PRECONDITION_FAILED', `${name} was restarted, and your tab went with it. Your last step may or may not have happened: check before you repeat it. Open a new tab to go on.`);
 }
 
-async function tabFor(s: Session, tab?: number, open = true): Promise<{ b: BrowserConn; tab: number }> {
+/** The tab a call is about, which becomes the session's current one, unless it's only looked up (`stay`). */
+async function tabFor(s: Session, tab?: number, open = true, stay = false): Promise<{ b: BrowserConn; tab: number }> {
   sayLost(s);
   const id = tab ?? s.tab;
   if (id !== undefined && (tab !== undefined || s.tabs.has(id))) {
@@ -116,7 +117,7 @@ async function tabFor(s: Session, tab?: number, open = true): Promise<{ b: Brows
       if (info.agent !== s.id) throw fail('FORBIDDEN', `tab ${id} is the user's, not yours. Open your own with tab_open, or ask to borrow it with tab_attach.`);
       s.tabs.add(id);
     }
-    s.tab = id; s.browserId = b.id;
+    if (!stay) { s.tab = id; s.browserId = b.id; }
     return { b, tab: id };
   }
   const b = await browserFor(s);
@@ -293,9 +294,8 @@ export const agentRouter = t.router({
     }),
 
   tab_close: agentProc.meta({ description: 'Close one of your tabs (a tab the user lent you is handed back instead). Close each tab once you are done with it; when your session ends, every tab you opened is closed for you.' }).input(z.object({ tab: z.number() })).mutation(async ({ ctx, input }) => {
-    // Finding a tab makes it the current one: the agent stays where it was, unless that is the one that goes.
-    const s = sessionFor(ctx), before = s.tab; const { b, tab } = await tabFor(s, input.tab);
-    if (before !== undefined && before !== tab && s.tabs.has(before)) current(s, before);
+    // The agent stays where it is, unless that is the tab that goes.
+    const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab, true, true);
     const rest = [...s.tabs].filter((x) => x !== tab), was = s.tab === tab;   // the browser says it closed before the answer comes
     const how = await call(s, 'tab_close', { tab }, () => b.client.tabs.close.mutate({ tab }));
     s.tabs.delete(tab); s.lent.delete(tab); if (was && (s.tab === undefined || s.tab === tab)) current(s, rest.findLast((x) => s.tabs.has(x)));   // unless another became current meanwhile

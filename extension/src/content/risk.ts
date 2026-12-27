@@ -137,12 +137,13 @@ const ENTRY = 'purchase|transfer|withdraw|checkout|upgrade|donate|subscribe|buy'
 
 export function saysSo(name: string, how: How, words: string): boolean {
   const n = name.replace(/\s+/g, ' ').trim().toLowerCase(), says = (pattern: string) => new RegExp(pattern, 'iu').test(n);
+  const begins = `^[^\\p{L}]*(?:${words})`, ends = '[^\\p{L}]*$';
   if (how === 'control') return new RegExp(words, 'iu').test(n.slice(0, 120));
-  if (how !== 'text' && n.length <= (how === 'link' ? 60 : 40)) return says(words);
-  // A word that names an entry as often as a deed doesn't count at the end of a row, or alone (a row that says "Transfer").
-  const deed = how === 'link' ? words : `(?!(?:${ENTRY})[^\\p{L}]*$)(?:${words})`;
-  if (how === 'text') return says(`^[^\\p{L}]*(?:${deed})[^\\p{L}]*$`);
-  return says(`^[^\\p{L}]*(?:${words})`) || says(`(?:${deed})[^\\p{L}]*$`);
+  if (how === 'link') return n.length <= 60 ? says(words) : says(begins) || says(`(?:${words})${ends}`);
+  // A word that names an entry as often as a deed counts at the start, not further on (a row that says "12 Jan Transfer ₹500").
+  const deed = `(?!(?:${ENTRY})(?!\\p{L})(?! *(?:now|money|funds)\\b))(?:${words})`;
+  if (how === 'text') return says(`^[^\\p{L}]*(?:${deed})${ends}`);
+  return says(begins) || says(n.length <= 40 ? deed : `(?:${deed})${ends}`);
 }
 
 function isSubmit(el: Element) {

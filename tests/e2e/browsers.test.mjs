@@ -410,5 +410,9 @@ test('closing the current tab goes back to the one before', async (t) => {
   await a.c.tab_close.mutate({ tab: fifth });
   assert.match(await a.c.tabs.query({}), new RegExp(`current tab: ${fourth}`));
   const clicked = zen.st.acts.at(-1); await a.c.act.mutate({ steps: [{ do: 'click', ref: 'e1' }] });
-  assert.equal(zen.st.acts.at(-1), clicked); assert.ok(sixth);
+  assert.equal(zen.st.acts.at(-1), clicked);
+  // nor do two at once
+  const seventh = await a.open('https://g.example/'); await a.click(fourth);
+  await Promise.all([a.c.tab_close.mutate({ tab: sixth }), a.c.tab_close.mutate({ tab: seventh })]);
+  assert.match(await a.c.tabs.query({}), new RegExp(`current tab: ${fourth}`));
 });
