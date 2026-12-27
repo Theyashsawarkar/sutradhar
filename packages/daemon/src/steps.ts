@@ -4,6 +4,8 @@
  *  ordinary step there, not a payment, and a CAPTCHA only on a CAPTCHA's own site. (Never by the page's words, which other
  *  reasons quote: "Pay ₹499 (CAPTCHA verified)" is a payment.) */
 const site = (reason: string) => /^(\S+) is a payment, bank or CAPTCHA page$/.exec(reason)?.[1];
+/** Known by our own sentence (risk.ts), not by the page's words: a button "Pay with saved card" is no field to click. */
+const FIELD = /^this field takes /;
 const CAPTCHA_SITE = /captcha|(^|\.)(challenges\.cloudflare|arkoselabs)\.com$/i;
 
 /** "Press this yourself", "Type this yourself". */
@@ -13,7 +15,7 @@ export function handoffTitle(reason: string, step: string) {
   const at = site(reason);
   if (at && CAPTCHA_SITE.test(at)) return 'Solve the CAPTCHA';
   if (at) return `${yourself(step)}: it’s a payment or bank site`;
-  if (/password|card|one-time|otp/i.test(reason)) return 'Fill in this field yourself';
+  if (FIELD.test(reason)) return 'Fill in this field yourself';
   if (/payment|bank|money|buys|order/i.test(reason)) return 'Complete the payment yourself';
   if (/account/i.test(reason)) return 'Confirm this account change yourself';
   return yourself(step);
@@ -26,7 +28,7 @@ export function handoffSteps(reason: string, step: string, what?: string): strin
   const done = 'Press Done here once it’s done';
   const at = site(reason);
   if (at && CAPTCHA_SITE.test(at)) return ['Solve the CAPTCHA on the page', done];
-  if (!at && /password|card|one-time|otp/i.test(reason)) return ['Click the ringed field', 'Type it in yourself: sutradhar never types passwords, card numbers or codes', done];
+  if (FIELD.test(reason)) return ['Click the ringed field', 'Type it in yourself: sutradhar never types passwords, card numbers or codes', done];
   if (step === 'click') return [name ? `Press “${name}”` : 'Press the ringed button', done];
   return [yourself(step), done];
 }

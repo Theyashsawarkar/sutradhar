@@ -25,6 +25,10 @@ describe('handoffSteps', () => {
     }
     expect(handoffTitle('dashboard.example.com is a payment, bank or CAPTCHA page', 'click')).toBe('Press this yourself: it’s a payment or bank site');
     expect(handoffTitle('bank.example.com is a payment, bank or CAPTCHA page', 'type')).toBe('Type this yourself: it’s a payment or bank site');
+    for (const [reason, name] of [['"pay with saved card" moves money, buys something or removes an account', 'Pay with saved card'], ['"pay by card (one-time password)" moves money, buys something or removes an account', 'Pay by card (one-time password)'], ['this form holds card or payment details', 'Continue']] as const) {
+      expect(handoffTitle(reason, 'click')).toBe('Complete the payment yourself');
+      expect(handoffSteps(reason, 'click', `button "${name}"`)[0]).toBe(`Press “${name}”`);
+    }
     const trick = '"pay ₹499 (captcha verified)" moves money, buys something or removes an account';
     expect(handoffTitle(trick, 'click')).toBe('Complete the payment yourself');
     expect(handoffSteps(trick, 'click', 'button "Pay ₹499 (CAPTCHA verified)"')[0]).toBe('Press “Pay ₹499 (CAPTCHA verified)”');
@@ -34,7 +38,7 @@ describe('handoffSteps', () => {
   it('falls back to the first part of what the page called it', () =>
     expect(handoffSteps('pays', 'click', 'Pay ₹1,447 | UPI')[0]).toBe('Press “Pay ₹1,447”'));
   it('sends secret fields to the user to type', () =>
-    expect(handoffSteps('a password field', 'type')).toEqual(['Click the ringed field', 'Type it in yourself: sutradhar never types passwords, card numbers or codes', 'Press Done here once it’s done']));
+    expect(handoffSteps('this field takes a password, card number or one-time code', 'type')).toEqual(['Click the ringed field', 'Type it in yourself: sutradhar never types passwords, card numbers or codes', 'Press Done here once it’s done']));
   it('cleans the page\'s description of a button', () =>
     expect(handoffSteps('buys', 'click', 'button "Buy Now Google Pay | Phone Pay | UPI"')[0]).toBe('Press “Buy Now Google Pay”'));
   it('always ends with pressing Done', () => expect(handoffSteps('captcha', 'click').at(-1)).toBe('Press Done here once it’s done'));
