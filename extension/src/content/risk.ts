@@ -116,14 +116,15 @@ function pressedThings(el: Element): { target: Element; how: How }[] {
   // Using a field or a drop-down presses nothing, whatever its label says.
   if (/^(select|textarea|optgroup)$/.test(el.localName) || (el.localName === 'input' && !el.matches(CONTROL))) return [];
   const control = closestAround(el, CONTROL), out: { target: Element; how: How }[] = control ? [{ target: control, how: control.matches('a[href], area[href], [role~=link]') ? 'link' : 'control' }] : [];
-  const over = control && around(control), outer = over && closestAround(over, 'button, [role~=button]');   // a link in a button presses that as well
+  // A link in a button presses that as well. (A card with role=button counts only when what's in it says nothing itself, like "₹500": its text is no button's.)
+  const over = control && around(control), outer = over && closestAround(over, /\p{L}/u.test(wordsOf(control).names.join('')) ? 'button' : 'button, [role~=button]');
   if (outer) out.push({ target: outer, how: 'control' });
-  for (let e: Element | null = el, i = 0; e && e !== document.body && e !== control && i < 15; e = around(e), i++) {
-    // An <a> without an address, a <shop-button>: buttons by name only. They are judged as well, and never end the search:
-    // one may sit in the button or box that pays.
-    const named = /^a$|(^|-)(button|link)$/.test(e.localName) || (e === el && /button|link/.test(e.localName)), built = looksClickable(e);
+  for (let e: Element | null = el, i = 0, seen = false; e && e !== document.body && e !== control && i < 15; e = around(e), i++) {
+    // An <a> without an address, a <shop-button>: buttons by name only. They are judged as well as the first
+    // thing built to be clicked, and neither ends the search: each may sit in the other.
+    const named = /^a$|(^|-)(button|link)$/.test(e.localName) || (e === el && /button|link/.test(e.localName)), built: boolean = !seen && looksClickable(e);
     if (named || built) out.push({ target: e, how: named ? 'link' : 'clickable' });
-    if (built) break;
+    seen ||= built;
   }
   // A component's text is its own, but drawn in a slot, perhaps inside a button in there: that button is pressed too. One
   // without slots draws its own button.
