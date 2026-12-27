@@ -22,7 +22,7 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
   const c = a.client;
   const listed = await until(async () => { const r = await c.browsers.mutate({}); return r.includes('*') ? r : null; }, 40000, `browser to connect\n${browser.stderr().slice(-2000)}\n${daemon.stderr()}`);
   await t.test('the host names the browser\'s own process, so a restart can be told from an update', async () => {
-    const run = /"event":"connected".*"run":"(\d+):(\d+)"/.exec(readFileSync(join(sb.env.XDG_STATE_HOME, 'sutradhar/log.jsonl'), 'utf8'));
+    const run = /"event":"connected".*"run":"(\d+):(\d+)\//.exec(readFileSync(join(sb.env.XDG_STATE_HOME, 'sutradhar/log.jsonl'), 'utf8'));
     assert.ok(run, 'process and start time are known');
     const args = readFileSync(`/proc/${run[1]}/cmdline`, 'utf8');
     assert.ok(/profile/.test(args) && !/--type=|-contentproc/.test(args), `the main process, not a helper: ${args.replaceAll('\0', ' ').slice(0, 160)}`);
@@ -205,6 +205,36 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     sb.setAnswer(null);
     const r3 = await act([{ do: 'type', selector: '#coupon', value: 'SAVE10' }]);
     assert.doesNotMatch(r3, /FAILED|handoff/, r3);
+  });
+
+  await only(t, 'no way around the handoff: keyboard, labels, options, points in a frame, our own card', async () => {
+    await c.navigate.mutate({ url: site.url + '/pay.html' });
+    sb.setAnswer('declined');
+    const refused = async (steps, name) => { const r = await act(steps); assert.match(r, /handoff-declined/, `${name}: ${r}`); };
+    await refused([{ do: 'focus', selector: '#paybtn' }, { do: 'press', keys: 'Enter' }], 'Enter on a focused pay button');
+    await refused([{ do: 'focus', selector: '#pw' }, { do: 'press', keys: 'h' }], 'a key into a focused password field');
+    await refused([{ do: 'type', selector: 'label:nth-of-type(2)', value: 'hunter2' }], "typing on a password field's label");
+    await refused([{ do: 'select', selector: '#coupon', value: 'Pay now' }], 'a pay button picked as an "option"');
+    assert.match(await page(), /not paid/);
+    // Moving around needs nobody.
+    assert.doesNotMatch(await act([{ do: 'focus', selector: '#paybtn' }, { do: 'press', keys: 'Tab' }]), /handoff|FAILED/);
+    await c.navigate.mutate({ url: site.url + '/pay-embedded.html' });
+    const at = JSON.parse(await c.eval_js.mutate({ why: 'test', code: "(()=>{const f=document.querySelector('#gateway');const r=f.getBoundingClientRect();const b=f.contentDocument.querySelector('#paybtn').getBoundingClientRect();return {x:Math.round(r.left+7+b.left+b.width/2),y:Math.round(r.top+7+b.top+b.height/2)}})()" }));
+    await refused([{ do: 'click', ...at }], 'a point on the pay button in an embedded page');
+    // While a card is up, the agent can't answer it.
+    sb.setAnswer(null);
+    const waiting = c.handoff.mutate({ task: 'Log in', timeoutMinutes: 0.1 });
+    await new Promise((r) => setTimeout(r, 1500));
+    for (const query of ['Done', 'I Won’t', 'Allow']) assert.equal(await c.find.query({ query }), 'nothing matched');
+    assert.match(await act([{ do: 'click', text: 'Shop' }]), /waiting for the user/);
+    assert.match(await waiting, /^timeout/);
+  });
+
+  await only(t, 'a click that must happen once does, also when it leaves the page', async () => {
+    await c.navigate.mutate({ url: site.url + '/once.html' });
+    await act([{ do: 'click', selector: '#go', once: true }]).catch((e) => assert.match(e.message, /may or may not/));
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.match(await page(), /count \**n1/);
   });
 
   await only(t, 'send goes ahead without asking (only risky steps wait)', async () => {

@@ -52,6 +52,11 @@ describe('one browser, however many ask', () => {
     const put = (pid: string, ...argv: string[]) => { mkdirSync(join(proc, pid), { recursive: true }); writeFileSync(join(proc, pid, 'cmdline'), argv.join('\0') + '\0'); };
     put('10', '/usr/bin/vim', 'zen.txt'); put('11', '/opt/zen/zen-bin', '--headless');
     expect(isRunning('zen', proc)).toBe(false);
+    // helpers and neighbours that only look like it
+    put('13', '/usr/bin/zenity', '--info'); put('14', '/opt/zen/zen-bin', '-contentproc', '-childID', '1');
+    put('15', '/opt/code/chrome_crashpad_handler', '--no-rate-limit'); put('16', '/opt/google/chrome/chrome', '--type=renderer');
+    expect([isRunning('zen', proc), isRunning('chrome', proc)]).toEqual([false, false]);
+    put('17', '/opt/microsoft/msedge/msedge'); expect(isRunning('edge', proc)).toBe(true);
     put('12', '/opt/zen/zen-bin'); expect(isRunning('zen', proc)).toBe(true); expect(isRunning('chrome', proc)).toBe(false);
     expect(browserKind('zen-browser.desktop')).toBe('zen'); expect(browserKind('google-chrome.desktop')).toBe('chrome'); expect(browserKind('')).toBe('');
   });

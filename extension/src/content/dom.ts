@@ -49,9 +49,13 @@ export function renderedChildren(node: Element | ShadowRoot | Document): Node[] 
   return Array.from(node.childNodes);
 }
 
+/** sutradhar's own card and pointer: never an agent's to find or press. */
+const ours = (el: Element) => el.localName === 'sutradhar-overlay' || el.localName === 'sutradhar-pointer';
+
 /** Every element, including those inside open and closed shadow roots. */
 export function* allElements(root: Document | ShadowRoot | Element): Generator<Element> {
   for (const el of Array.from(root.querySelectorAll('*'))) {
+    if (ours(el)) continue;
     yield el;
     const sr = shadowOf(el);
     if (sr) yield* allElements(sr);
@@ -61,6 +65,7 @@ export function* allElements(root: Document | ShadowRoot | Element): Generator<E
 /** querySelectorAll that also looks inside shadow roots. */
 export function deepQueryAll(root: Document | ShadowRoot | Element, selector: string, out: Element[] = []): Element[] {
   for (const el of Array.from(root.querySelectorAll('*'))) {
+    if (ours(el)) continue;
     if (el.matches(selector)) out.push(el);
     const sr = shadowOf(el);
     if (sr) deepQueryAll(sr, selector, out);

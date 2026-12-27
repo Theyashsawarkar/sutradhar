@@ -67,7 +67,9 @@ export async function openGate(g: Omit<Gate, 'id' | 'created' | 'resolve'>, time
   if (waiting) waiting.held = (waiting.held ?? 0) + Date.now() - opened;
   barChanged();
   // Back to "acting" (the step continues or the act call returns and clears it).
-  browser?.client.ui.show.mutate({ tab: g.tab, state: { mode: 'acting', session: g.session } }).catch(() => {});
+  browser?.client.ui.show.mutate({ tab: g.tab, state: { mode: 'acting', session: g.session } })
+    // Outside an act nobody else puts the "working here" marks away.
+    .then(() => (g.inAct ? undefined : browser.client.ui.acting.mutate({ tab: g.tab, session: g.session, on: false }))).catch(() => {});
   log({ session: g.session, gate: g.kind, url: g.url, title: g.title, what: g.what, outcome });
   return outcome;
 }
@@ -78,6 +80,14 @@ export function settle(id: string, outcome: Outcome) {
   D.gates.delete(id);
   g.resolve(outcome);
   return true;
+}
+
+/** Nobody is left to answer it, or to act on the answer: its agent ended, or its tab was closed. */
+export function settleFor(which: { session?: string; tab?: number }) {
+  for (const g of [...D.gates.values()]) {
+    if (g.session === which.session) settle(g.id, 'stopped');
+    else if (which.tab !== undefined && g.tab === which.tab) settle(g.id, g.kind === 'handoff' ? 'handoff-declined' : 'denied');
+  }
 }
 
 export function settleAll(outcome: Outcome) {

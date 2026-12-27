@@ -26,7 +26,7 @@ export function notify(opts: { title: string; body: string; urgency?: 'low' | 'n
   for (const [k, label] of Object.entries(opts.actions ?? {})) args.push('-A', `${k}=${label}`);
   if (opts.actions && Object.keys(opts.actions).length) args.push('--wait');
   if (opts.replaceId) args.push('-r', String(opts.replaceId));
-  args.push(opts.title, opts.body);
+  args.push('--', opts.title, opts.body);
   let child;
   try {
     child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'] });

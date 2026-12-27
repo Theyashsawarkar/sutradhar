@@ -7,10 +7,10 @@ import {
   armFiles, scrollPoint, fileInputFor, filesTaken, focusEnd, focusStart, prepare, scroll, selectAllIn, selectOption, synthClear, synthClick, synthDrag, synthHover, synthKey,
   synthType, target, upload, waitFor,
 } from './actions.ts';
-import { DEFAULT_RISK, type RiskConfig } from './risk.ts';
-import { caption, cursorPos, keyChip, moveCursor, restCursor, setOverlay } from './overlay.ts';
+import { DEFAULT_RISK, stepRisk, type RiskConfig } from './risk.ts';
+import { caption, cursorPos, keyChip, moveCursor, noteStepTarget, restCursor, setOverlay } from './overlay.ts';
 import { hookFirefoxPage, listenForErrors, listenToMainWorld, state } from './hooks.ts';
-import { describe } from './dom.ts';
+import { describe, shadowOf } from './dom.ts';
 
 declare const chrome: any;
 const ext: any = (globalThis as any).browser ?? chrome;
@@ -47,6 +47,15 @@ function start() {
     text: (a) => pageMarkdown(a?.maxChars, a?.all),
     find: (a) => find(a.query, a),
     prepare: (a) => prepare(a.target, a.kind, risk, a.force),
+    /** What the keyboard would act on here: the focused element, however deep, and its risk. */
+    active: () => {
+      let el = document.activeElement;
+      for (let inner; el && (inner = (shadowOf(el) as any)?.activeElement); ) el = inner;
+      if (!el || el === document.body) return null;
+      if (/^i?frame$/.test(el.localName)) return { iframe: true };
+      noteStepTarget(el);
+      return { what: describe(el), risk: stepRisk('press', el, risk) };
+    },
     risk: (a) => prepare(a.target, a.kind, risk, true).then((p) => p.risk).catch(() => ({ level: 'none' })),
     click: (a) => { const p = locate(a.target)!; synthClick(p ?? target(a.target), a.x, a.y, a.button, a.count, a.modifiers); return true; },
     hover: (a) => { synthHover(target(a.target), a.x, a.y); return true; },

@@ -191,10 +191,9 @@ function card(s: Waiting) {
     });
     c.appendChild(ol);
   }
-  if (!handoff && s.what) c.appendChild(el('div', 'what', s.what));
+  if (s.what) c.appendChild(el('div', 'what', s.what));   // the page's own words for it, never the agent's
   if (!handoff && target) c.appendChild(look());
-  const why = s.why ? `Why: ${s.why}` : s.detail;
-  if (why) { const w = el('div', 'why'); w.insertAdjacentHTML('afterbegin', svg('info')); w.appendChild(el('span', '', why)); c.appendChild(w); }
+  for (const why of [s.detail, s.why && `Why: ${s.why}`]) if (why) { const w = el('div', 'why'); w.insertAdjacentHTML('afterbegin', svg('info')); w.appendChild(el('span', '', why)); c.appendChild(w); }
   const row = el('div', 'row');
   const send = (outcome: string) => ext.runtime.sendMessage({ type: 'resolve', id: s.id, outcome });
   if (handoff) row.append(button('I Won’t', 'no', () => send('declined')), button('Done', 'go', () => send('done'), 'check'));

@@ -11,6 +11,8 @@ export interface BrowserConn {
   id: string;
   hello: Hello;
   client: TRPCClient<BrowserRouter>;
+  /** Fails every call it hasn't answered (Stop). */
+  cancelAll: (reason: string) => void;
   connectedAt: number;
   /** Which run of the browser this is (its process and start time): tab ids live as long as it does. */
   run: string;
@@ -23,6 +25,8 @@ export interface Session {
   browserId?: string;
   tab?: number;
   tabs: Set<number>;
+  /** Of those, the user's own, lent with tab_attach. */
+  lent: Set<number>;
   started: number;
   /** Set when the user pressed Stop after this session started. */
   stopped: boolean;
@@ -63,6 +67,8 @@ export interface Gate {
   steps?: string[];
   /** What to ring on the page: 'step' (the gated step's element) or a snapshot ref. */
   ring?: string;
+  /** Opened from inside an act, which puts its own marks on the page away. */
+  inAct?: boolean;
   created: number;
   resolve: (o: Outcome) => void;
 }
@@ -84,8 +90,10 @@ export const D = {
   browsers: new Map<string, BrowserConn>(),
   sessions: new Map<string, Session>(),
   gates: new Map<string, Gate>(),
-  /** Browsers that went away: which run it was, and when. */
-  gone: new Map<string, { run: string; at: number }>(),
+  /** Browsers that went away: which run and profile it was, and when. */
+  gone: new Map<string, { run: string; profile?: string; at: number }>(),
+  /** When the user last pressed Stop (0: resumed since). */
+  stoppedAt: 0,
   seq: 0,
   started: Date.now(),
   /** In every session's id, so an id is never used by two agents, also across restarts (the extension remembers a tab's owner by it). */
@@ -94,8 +102,8 @@ export const D = {
 
 export function log(entry: Record<string, unknown>) {
   try {
-    mkdirSync(dirname(logFile()), { recursive: true });
-    appendFileSync(logFile(), JSON.stringify({ time: new Date().toISOString(), ...entry }) + '\n');
+    mkdirSync(dirname(logFile()), { recursive: true, mode: 0o700 });
+    appendFileSync(logFile(), JSON.stringify({ time: new Date().toISOString(), ...entry }) + '\n', { mode: 0o600 });
   } catch { /* logging never breaks an action */ }
 }
 
@@ -124,7 +132,7 @@ export function sweepTabs(onlyIfIdle = false) {
   let idled = false;
   for (const s of D.sessions.values()) {
     const idle = s.tabs.size > 0 && s.calls.size === 0 && now - (s.lastUsed ?? s.started) > TAB_IDLE_MS;
-    if (idle) { idled = true; s.tabs.clear(); s.tab = undefined; log({ session: s.id, event: 'tabs-idle-closed' }); }
+    if (idle) { idled = true; s.tabs.clear(); s.lent.clear(); s.tab = undefined; log({ session: s.id, event: 'tabs-idle-closed' }); }
     else live.push(s.id);
   }
   if (onlyIfIdle && !idled) return;   // the minute tick: nothing new, so the browser isn't woken

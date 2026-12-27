@@ -7,12 +7,14 @@ import { D, log } from './state.ts';
 
 export async function stopAll(from: string) {
   let calls = 0;
+  D.stoppedAt = Date.now();
   for (const s of D.sessions.values()) {
     s.stopped = true;
     for (const ac of s.calls) { ac.abort(); calls++; }
     s.calls.clear();
   }
   settleAll('stopped');
+  for (const b of D.browsers.values()) b.cancelAll('stopped by the user');
   if (takeover.paused) { takeover.paused = false; takeover.total += Date.now() - takeover.since; await Promise.all([...D.browsers.values()].map((b) => b.client.ui.paused.mutate({ paused: false }).catch(() => {}))); }
   await Promise.all([...D.browsers.values()].map((b) => b.client.ui.stop.mutate().catch(() => {})));
   log({ event: 'stop', from, calls }); barChanged();
@@ -21,8 +23,17 @@ export async function stopAll(from: string) {
 }
 
 export function resume() {
+  D.stoppedAt = 0;
   for (const s of D.sessions.values()) s.stopped = false;
   log({ event: 'resume' }); barChanged();
+  return true;
+}
+
+/** A new session is stopped too for ten minutes after Stop, and as long as anyone keeps trying: reconnecting is no way around it. */
+const STOP_HOLDS_MS = 10 * 60000;
+export function stillStopped() {
+  if (!D.stoppedAt || Date.now() - D.stoppedAt > STOP_HOLDS_MS) return false;
+  D.stoppedAt = Date.now();
   return true;
 }
 
@@ -45,6 +56,9 @@ export async function handback(from: string) {
   log({ event: 'handback', from, ms: Date.now() - takeover.since });
   return true;
 }
+
+/** How long the user has had control, all in all: no call's time runs meanwhile. */
+export const pausedMs = (now = Date.now()) => takeover.total + (takeover.paused ? now - takeover.since : 0);
 
 /** Waits while the user has control (Stop still ends it). */
 export async function whileUserHasControl(signal: AbortSignal) {

@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createConnection } from 'node:net';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { initTRPC } from '@trpc/server';
 import { z } from 'zod';
 import { createPeer } from '../../packages/protocol/src/rpc.ts';
@@ -16,8 +17,8 @@ const open = (sb) => new Promise((ok, no) => { const s = createConnection(sb.env
 const wire = (sock, peer) => { sock.setEncoding('utf8'); sock.on('data', createLineReader((l) => peer.handle(JSON.parse(l)))); sock.on('close', () => peer.close('gone')); sock.on('error', () => {}); };
 
 /** A stand-in browser: its own tab numbers, and a record of every step it was asked to do. */
-async function browser(sb, { kind = 'zen', pid = 100, start = '1', tabs = [[12, 'https://mail.example/']], firstTab = 13, state } = {}) {
-  const st = state ?? { tabs: new Map(tabs.map(([id, url]) => [id, { url }])), next: firstTab, acts: [], hang: false };
+async function browser(sb, { kind = 'zen', pid = 100, start = '1', tabs = [[12, 'https://mail.example/']], firstTab = 13, state, profile = `${kind}-p`, extension = '0.1.15' } = {}) {
+  const st = state ?? { tabs: new Map(tabs.map(([id, url]) => [id, { url }])), next: firstTab, acts: [], steps: [], hang: false };
   const t = initTRPC.create(), p = t.procedure, any = z.any();
   const info = (id) => { const x = st.tabs.get(id); if (!x) throw new Error(`No tab with id: ${id}`); return { id, windowId: 1, title: x.url, url: x.url, active: false, status: 'complete', agent: x.agent }; };
   const router = t.router({
@@ -32,18 +33,22 @@ async function browser(sb, { kind = 'zen', pid = 100, start = '1', tabs = [[12, 
       sweep: p.input(any).mutation(() => ({ closed: 0, returned: 0 })),
     }),
     page: t.router({
-      act: p.input(any).mutation(async ({ input, signal }) => { st.acts.push(input.tab); while (st.hang && !signal?.aborted) await sleep(20); if (signal?.aborted) st.cancelled = true; return { results: input.steps.map((s) => ({ do: s.do, ok: true })), url: info(input.tab).url, title: 't', status: 'complete', dialogs: [] }; }),
+      act: p.input(any).mutation(async ({ input, signal }) => { st.acts.push(input.tab); st.steps.push(...input.steps); while (st.hang === true && !signal?.aborted) await sleep(20); if (signal?.aborted) st.cancelled = true; return { results: input.steps.map((s) => ({ do: s.do, ok: true })), url: info(input.tab).url, title: 't', status: 'complete', dialogs: [] }; }),
       dialogs: p.input(any).query(() => []),
       eval: p.input(any).mutation(async () => { while (st.hang) await sleep(20); return { value: 1 }; }),
+      console: p.input(any).query(async () => { while (st.hang) await sleep(20); return []; }),
+      snapshot: p.input(any).query(async () => { while (st.hang) await sleep(20); return { text: '' }; }),
+      find: p.input(any).query(() => [{ ref: 'e7', what: 'button' }]),
       screenshot: p.input(any).query(() => ({ data: '', mime: 'image/png' })),
     }),
-    ui: t.router({ show: p.input(any).mutation(() => true), stop: p.mutation(() => true), paused: p.input(any).mutation(() => true) }),
+    ui: t.router({ show: p.input(any).mutation(() => true), stop: p.mutation(() => true), paused: p.input(any).mutation(({ input }) => { st.paused = input.paused; return true; }), acting: p.input(any).mutation(() => true) }),
+    data: t.router({ history: p.input(any).query(async () => { while (st.hang) await sleep(20); return []; }), cookies: p.input(any).query(() => [{ name: 'sid', value: 'secret' }]) }),
   });
   const sock = await open(sb);
   const peer = createPeer({ router, send: (f) => { if (!sock.destroyed) sock.write(JSON.stringify(f) + '\n'); }, idPrefix: 'x', pathPrefix: 'hub.' });
   sock.write(JSON.stringify({ t: 'meta', exe: `/opt/${kind}/${kind}`, ...(pid ? { pid, start } : {}) }) + '\n');
   wire(sock, peer);
-  await peer.client.hello.mutate({ kind, name: kind[0].toUpperCase() + kind.slice(1), version: '1', extension: '0', engine: kind === 'zen' ? 'gecko' : 'chromium', profile: `${kind}-p` });
+  await peer.client.hello.mutate({ kind, name: kind[0].toUpperCase() + kind.slice(1), version: '1', extension, engine: kind === 'zen' ? 'gecko' : 'chromium', profile });
   return { st, hub: peer.client, quit: async () => { sock.destroy(); await sleep(60); } };
 }
 
@@ -183,4 +188,100 @@ test('watch goes to the browser the work is in', async (t) => {
   await a.open('https://a.example/'); await a.c.browsers.mutate({ use: 'chrome' }); await a.open('https://b.example/');
   await m.watch.mutate();
   assert.deepEqual([zen.st.focused, chrome.st.focused], [undefined, 13]);
+});
+
+// ------------------------------------------------------------------ found by the 0.1.15 review
+const bar = (sb) => JSON.parse(readFileSync(`${sb.dir}/bar.json`, 'utf8')).class;
+
+test('two profiles of one Chrome process are two browsers, and keep their names', async (t) => {
+  const { sb } = await setup(t, { SUTRADHAR_BROWSER: 'chrome' });
+  const work = await browser(sb, { kind: 'chrome', pid: 200, profile: 'work' }), home = await browser(sb, { kind: 'chrome', pid: 200, profile: 'home' });
+  const a = await agent(sb); await a.c.browsers.mutate({ use: 'chrome-2' });
+  await a.click(await a.open('https://a.example/'));
+  assert.deepEqual([work.st.acts, home.st.acts], [[], [13]]);
+  // both extensions reload, the second profile first: it doesn't become the first one
+  await work.quit(); await home.quit();
+  await browser(sb, { kind: 'chrome', pid: 200, profile: 'home', state: home.st });
+  const b = await agent(sb, 'codex');
+  await browser(sb, { kind: 'chrome', pid: 200, profile: 'work', state: work.st });
+  await b.open('https://b.example/');
+  assert.deepEqual([work.st.tabs.size, home.st.tabs.size], [2, 2]);
+});
+
+test('a browser that goes in the middle of a step: it may or may not have happened', async (t) => {
+  const { sb } = await setup(t);
+  const zen = await browser(sb), a = await agent(sb), tab = await a.open('https://a.example/');
+  zen.st.hang = true;
+  const step = a.click(tab).then(() => 'ok', (e) => e.message);
+  await sleep(200); await zen.quit(); zen.st.hang = false;
+  assert.match(await step, /may or may not have happened/);
+});
+
+test('every kind of call has a limit, and Stop frees them all', async (t) => {
+  const { sb } = await setup(t, { SUTRADHAR_CALL_LIMIT_MS: '600' });
+  const zen = await browser(sb), a = await agent(sb), tab = await a.open('https://a.example/'), m = await admin(sb);
+  zen.st.hang = true;
+  for (const [name, call] of Object.entries({ console: () => a.c.console_read.query({ tab }), history: () => a.c.history.query({}), snapshot: () => a.c.snapshot.query({ tab }) })) {
+    const t0 = Date.now(); await assert.rejects(call(), /no answer after/, name); assert.ok(Date.now() - t0 < 1500, name);
+  }
+  zen.st.hang = 'reads';   // the act answers, the snapshot after it doesn't
+  await assert.rejects(a.c.act.mutate({ tab, steps: [{ do: 'click', ref: 'e1' }], snapshot: true }), /no answer after/);
+  const { sb: sb2 } = await setup(t); const z2 = await browser(sb2), b = await agent(sb2), tab2 = await b.open('https://a.example/'), m2 = await admin(sb2);
+  z2.st.hang = true; const stuck = b.c.console_read.query({ tab: tab2 }).then(() => 'ok', (e) => e.message);
+  await sleep(200); await m2.stop.mutate({}); assert.match(await stuck, /stopped by the user/);
+  // a new session is no way around Stop
+  const again = await agent(sb2, 'claude').catch((e) => e); if (again.c) await assert.rejects(again.c.tabs.query({}), /pressed Stop/); else assert.match(again.message, /pressed Stop/);
+  await m2.resume.mutate(); await (await agent(sb2)).c.tabs.query({});
+});
+
+test('after a browser restart, a newly opened tab works at the first try', async (t) => {
+  const { sb } = await setup(t);
+  const zen = await browser(sb), a = await agent(sb); await a.open('https://a.example/');
+  await zen.quit(); const back = await browser(sb, { start: '2', tabs: [], firstTab: 20 });
+  await a.click(await a.open('https://b.example/'));
+  assert.deepEqual(back.st.acts, [20]);
+});
+
+test("a card goes away with its agent, and with its tab", async (t) => {
+  const { sb } = await setup(t);
+  const zen = await browser(sb), a = await agent(sb), tab = await a.open('https://a.example/');
+  void a.c.handoff.mutate({ tab, task: 'Log in' }).catch(() => {});
+  await until(() => bar(sb) === 'waiting', 3000, 'the card');
+  a.quit(); await until(() => bar(sb) === 'none', 3000, 'the card to go with its agent');
+  const b = await agent(sb, 'codex'), tab2 = await b.open('https://b.example/');
+  const asked = b.c.handoff.mutate({ tab: tab2, task: 'Log in' });
+  await until(() => bar(sb) === 'waiting', 3000, 'the second card');
+  await zen.hub.event.mutate({ kind: 'tab-removed', tab: 14, data: {} });
+  assert.match(await asked, /declined/);
+});
+
+test("another agent's tab can't be attached, and one's own needs no asking", async (t) => {
+  const { sb } = await setup(t);
+  await browser(sb); const a = await agent(sb), b = await agent(sb, 'codex'), tab = await a.open('https://a.example/');
+  await b.open('https://b.example/');
+  await assert.rejects(b.c.tab_attach.mutate({ tab, why: 'x' }), /belongs to another agent/);
+  assert.match(await a.c.tab_attach.mutate({ tab, why: 'x' }), /already yours/);
+});
+
+test('an extension before 0.1.15 clicks once by ref only, never with the real mouse', async (t) => {
+  const { sb } = await setup(t);
+  const zen = await browser(sb, { extension: '0.1.14' }), a = await agent(sb), tab = await a.open('https://a.example/');
+  await a.click(tab, { once: true });
+  await a.c.act.mutate({ tab, steps: [{ do: 'click', selector: '#post', once: true }] });
+  assert.deepEqual(zen.st.steps, [{ do: 'click', ref: 'e1', once: true, trusted: false }, { do: 'click', ref: 'e7', once: true, trusted: false }]);
+  await assert.rejects(a.c.act.mutate({ tab, steps: [{ do: 'click', x: 1, y: 2, once: true }] }), /too old/);
+});
+
+test("the rule for cookies is the site's they belong to", async (t) => {
+  const { sb } = await setup(t);
+  mkdirSync(`${sb.home}/.config/sutradhar`, { recursive: true });
+  writeFileSync(`${sb.home}/.config/sutradhar/config.toml`, '[sites."bank.example"]\ncookies = "deny"\n');
+  await browser(sb); const a = await agent(sb); await a.open('https://a.example/');
+  await assert.rejects(a.c.cookies.mutate({ url: 'https://bank.example/', why: 'x' }), /turned this off/);
+});
+
+test('a paused extension is told when the daemon it comes back to is not paused', async (t) => {
+  const { sb } = await setup(t);
+  const zen = await browser(sb); await until(() => zen.st.paused !== undefined, 2000, 'the state of Pause');
+  assert.equal(zen.st.paused, false);
 });

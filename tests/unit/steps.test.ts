@@ -17,13 +17,11 @@ describe('stepIcon', () => {
 });
 
 describe('handoffSteps', () => {
-  it('names the button to press, from the agent\'s own target text', () =>
-    expect(handoffSteps('buy now moves money', 'click', 'Buy Now', 'buy now google pay | upi')[0]).toBe('Press “Buy Now”'));
   it('falls back to the first part of what the page called it', () =>
-    expect(handoffSteps('pays', 'click', undefined, 'Pay ₹1,447 | UPI')[0]).toBe('Press “Pay ₹1,447”'));
+    expect(handoffSteps('pays', 'click', 'Pay ₹1,447 | UPI')[0]).toBe('Press “Pay ₹1,447”'));
   it('sends secret fields to the user to type', () =>
     expect(handoffSteps('a password field', 'type')).toEqual(['Click the ringed field', 'Type it in yourself: sutradhar never types passwords, card numbers or codes', 'Press Done here once it’s done']));
   it('cleans the page\'s description of a button', () =>
-    expect(handoffSteps('buys', 'click', undefined, 'button "Buy Now Google Pay | Phone Pay | UPI"')[0]).toBe('Press “Buy Now Google Pay”'));
+    expect(handoffSteps('buys', 'click', 'button "Buy Now Google Pay | Phone Pay | UPI"')[0]).toBe('Press “Buy Now Google Pay”'));
   it('always ends with pressing Done', () => expect(handoffSteps('captcha', 'click').at(-1)).toBe('Press Done here once it’s done'));
 });

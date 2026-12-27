@@ -15,7 +15,13 @@ const run = promisify(execFile);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const waitMs = () => Number(process.env.SUTRADHAR_BROWSER_WAIT_MS) || 90000;
 
-/** Is this browser already running (a real window, not a headless one)? */
+/** What each browser's main program is called. (A prefix would take chrome_crashpad_handler, which Electron apps run too, or zenity.) */
+const EXE: Record<string, RegExp> = {
+  zen: /^zen(-bin|-browser|-twilight)?$/, firefox: /^firefox(-bin|-esr|-developer-edition|-nightly)?$/, chrome: /^(google-)?chrome(-stable|-beta|-unstable)?$/,
+  chromium: /^chromium(-browser)?$/, brave: /^brave(-browser)?(-stable|-beta|-nightly)?$/, edge: /^(msedge|microsoft-edge)(-stable|-beta|-dev)?$/, vivaldi: /^vivaldi(-bin|-stable)?$/,
+};
+
+/** Is this browser already running (a real window: not a headless one, nor a helper process, which doesn't say which it belongs to)? */
 export function isRunning(kind: string, proc = '/proc'): boolean {
   if (process.env.SUTRADHAR_BROWSER_RUNNING) return process.env.SUTRADHAR_BROWSER_RUNNING === '1';
   if (!kind) return false;
@@ -24,7 +30,7 @@ export function isRunning(kind: string, proc = '/proc'): boolean {
       if (statSync(`${proc}/${pid}`).uid !== process.getuid!()) continue;
       const argv = readFileSync(`${proc}/${pid}/cmdline`, 'utf8').split('\0');
       const exe = (argv[0] ?? '').split('/').at(-1)!.toLowerCase();
-      if (exe.startsWith(kind) && !argv.some((a) => /^--?headless/.test(a))) return true;
+      if ((EXE[kind] ?? new RegExp(`^${kind}(-bin)?$`)).test(exe) && !argv.some((a) => /^(--?headless|--type=|-contentproc)/.test(a))) return true;
     } catch { /* gone, or not ours */ }
   }
   return false;

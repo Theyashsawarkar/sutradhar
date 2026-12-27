@@ -8,11 +8,11 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { Hello } from '../../protocol/src/schemas.ts';
 import { loadConfig, needsApproval, riskConfig, saveConfig } from './config.ts';
-import { openGate, settle } from './gates.ts';
+import { openGate, settle, settleFor } from './gates.ts';
 import * as os from './osinput.ts';
 import { D, log, readLog, sweepTabs } from './state.ts';
 import { browserProc, t } from './trpc.ts';
-import { dropRun, forgetTab } from './tabs.ts';
+import { dropRun, forgetTab, runOfTab } from './tabs.ts';
 import { handback, pause, resume, stopAll, takeover } from './control.ts';
 import { recorder, startRecording, stopRecording, workingTab } from './record.ts';
 import type { BrowserRouter, PageGeometry } from '../../../extension/src/background/router.ts';
@@ -27,7 +27,7 @@ export const MIME: Record<string, string> = {
 };
 
 /** Set by daemon.ts: the browser-side client of the connection a call came in on. */
-export const clients = new Map<number, TRPCClient<BrowserRouter>>();
+export const clients = new Map<number, { client: TRPCClient<BrowserRouter>; cancelAll: (reason: string) => void }>();
 
 export const hubRouter = t.router({
   hello: browserProc.input(Hello).mutation(({ input, ctx }) => {
@@ -35,22 +35,28 @@ export const hubRouter = t.router({
     // Zen tells extensions it is Firefox; the host saw the real executable.
     if (ctx.conn.exe && /zen/i.test(ctx.conn.exe) && input.kind !== 'zen') input = { ...input, kind: 'zen', name: 'Zen' };
     let id: string = input.kind;
-    for (let n = 2; [...D.browsers.values()].some((b) => b.id === id && b.hello.profile !== input.profile); n++) id = `${input.kind}-${n}`;
-    const client = clients.get(ctx.conn.id)!;
+    // A name stays with its profile, also while that one is away: "chrome" must not come to mean the other accounts.
+    const others = [...[...D.browsers.values()].map((b) => ({ id: b.id, profile: b.hello.profile })), ...[...D.gone].map(([id, g]) => ({ id, profile: g.profile }))];
+    for (let n = 2; others.some((b) => b.id === id && b.profile !== input.profile); n++) id = `${input.kind}-${n}`;
+    const { client, cancelAll } = clients.get(ctx.conn.id)!;
     ctx.conn.role = 'browser';
+    // Chrome runs every profile in one process, and each has its own tabs and accounts.
+    const run = ctx.conn.browserId ? ctx.conn.run! : (ctx.conn.run = `${ctx.conn.run ?? `conn-${ctx.conn.id}`}/${input.profile}`);
     ctx.conn.browserId = id;
-    const run = (ctx.conn.run ??= `conn-${ctx.conn.id}`);
     // Another run than before: the browser numbered its tabs anew, so what we knew of them is void.
     const before = D.browsers.get(id)?.run ?? D.gone.get(id)?.run;
     if (before !== undefined && before !== run) {
       const dead = new Set(dropRun(before));
-      for (const s of D.sessions.values()) { for (const x of [...s.tabs]) if (dead.has(x)) s.tabs.delete(x); if (s.tab !== undefined && dead.has(s.tab)) { s.tab = undefined; s.lost = input.name; } }
+      for (const s of D.sessions.values()) { for (const x of [...s.tabs]) if (dead.has(x)) { s.tabs.delete(x); s.lent.delete(x); } if (s.tab !== undefined && dead.has(s.tab)) { s.tab = undefined; s.lost = input.name; } }
     }
     D.gone.delete(id);
-    D.browsers.set(id, { id, hello: input, client, connectedAt: Date.now(), run, events: [] });
+    D.browsers.set(id, { id, hello: input, client, cancelAll, connectedAt: Date.now(), run, events: [] });
     log({ browser: id, event: 'connected', name: input.name, version: input.version, run });
     const cfg = loadConfig();
-    if (takeover.paused) void client.ui.paused.mutate({ paused: true }).catch(() => {});
+    // Both ways: an extension still paused from before this daemon started would wait for a hand-back nobody can give.
+    void client.ui.paused.mutate({ paused: takeover.paused }).catch(() => {});
+    // The same browser, its extension updated or restarted: tell it again whose tabs are whose (it only finds those in its group).
+    for (const s of D.sessions.values()) for (const tab of s.tabs) if (runOfTab(tab) === run) void client.tabs.claim.mutate({ tab, session: s.id, lent: s.lent.has(tab) }).catch(() => {});
     // Tabs left by agents that ended while this browser was away (or before a daemon restart) go now.
     setTimeout(sweepTabs, 0);
     return { browserId: id, risk: riskConfig(), osInput: cfg.os_input.enabled, autoRetry: cfg.os_input.auto_retry };
@@ -67,7 +73,8 @@ export const hubRouter = t.router({
       if (s && input.tab !== undefined) s.tabs.add(input.tab);
     }
     if (input.kind === 'tab-removed' && input.tab !== undefined) {
-      for (const s of D.sessions.values()) { s.tabs.delete(input.tab); if (s.tab === input.tab) s.tab = undefined; }
+      settleFor({ tab: input.tab });
+      for (const s of D.sessions.values()) { s.tabs.delete(input.tab); s.lent.delete(input.tab); if (s.tab === input.tab) s.tab = undefined; }
       forgetTab(input.tab);
     }
     return true;
@@ -77,7 +84,8 @@ export const hubRouter = t.router({
   gate: browserProc.input(z.object({
     tab: z.number(), session: z.string(), url: z.string(), kind: z.enum(['handoff', 'approve']),
     reason: z.string(), what: z.string().optional(), step: z.string(), why: z.string().optional(),
-    label: z.string().optional(), frame: z.number().optional(),
+    label: z.string().optional(),   // from an older extension; not used
+    frame: z.number().optional(),
   })).mutation(async ({ input, ctx }) => {
     if (input.kind === 'approve') {
       const rule = needsApproval(input.url, 'approve');
@@ -85,10 +93,10 @@ export const hubRouter = t.router({
       if (rule === 'deny') return 'denied' as const;
     }
     const title = input.kind === 'handoff' ? handoffTitle(input.reason, input.step) : `${input.step === 'click' ? 'Click' : input.step} ${input.what ?? ''}`.trim();
-    const steps = input.kind === 'handoff' ? handoffSteps(input.reason, input.step, input.label, input.what) : undefined;
+    const steps = input.kind === 'handoff' ? handoffSteps(input.reason, input.step, input.what) : undefined;
     // The overlay lives in the top frame, so only a top-frame element can be ringed.
     return openGate({ kind: input.kind, session: input.session, browserId: ctx.conn.browserId!, tab: input.tab, url: input.url, title, what: input.what, reason: input.reason, why: input.why,
-      steps, ring: input.frame === 0 ? 'step' : undefined });
+      steps, ring: input.frame === 0 ? 'step' : undefined, inAct: true });
   }),
 
   /** The user's answer from the overlay card or the extension's panel. */
@@ -143,7 +151,8 @@ export const hubRouter = t.router({
     const b = D.browsers.get(ctx.conn.browserId!)!;
     try {
       const g = await b.client.page.geometry.query({ tab: input.tab });
-      const w = await os.findWindow(b.hello.kind, g.tabTitle);
+      if (!g.active) return false;
+      const w = await os.findWindow(b.hello.kind, g.tabTitle, g.windowFocused);
       return await os.isFocused(w as never);
     } catch { return false; }
   }),
@@ -181,9 +190,13 @@ export async function osAct(browserId: string, tab: number, a: { noFocus?: boole
     await os.typeText(a.text ?? ''); return `typed ${a.text?.length ?? 0} characters into the browser's dialog`;
   }
   const g: PageGeometry | null = await b.client.page.geometry.query({ tab }).catch(() => null);
+  // Agents work in background tabs: there the mouse and keys would land in the user's tab in front.
+  if (g && !g.active) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'this tab is not in front, so real input would land in the tab that is; bring it forward with tab_focus first (only if the user is fine with that)' });
+  // The user's own card is theirs to press.
+  if ([...D.gates.values()].some((x) => x.tab === tab)) throw new TRPCError({ code: 'FORBIDDEN', message: 'sutradhar is waiting for the user in this tab' });
   const title = g?.tabTitle ?? '';
   // Page steps never take the screen: they only act if the browser already has focus.
-  const w = a.noFocus ? await os.findWindow(b.hello.kind, title) : await os.focusWindow(b.hello.kind, title);
+  const w = a.noFocus ? await os.findWindow(b.hello.kind, title, g?.windowFocused) : await os.focusWindow(b.hello.kind, title);
   // Never type or click into another window: the browser must really have focus now.
   if (!(await os.isFocused(w as never))) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'the browser window is not in front; real input would land in another window' });
   const scale = await os.outputScale(w as never);

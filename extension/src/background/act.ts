@@ -31,6 +31,23 @@ async function frameOrigin(tabId: number, frameId: number): Promise<{ x: number;
   return { x: parent.x + off.x, y: parent.y + off.y };
 }
 
+/** The element at a top-page point that falls inside a child frame of `parent` (null: that frame can't be asked). */
+async function intoFrame(ctx: ActContext, parent: number, at: { x: number; y: number }, kind: string, force?: boolean): Promise<Located | null> {
+  for (const f of await frames(ctx.tabId)) {
+    if (f.parentFrameId !== parent) continue;
+    const o = await frameOrigin(ctx.tabId, f.frameId);
+    if (!o) continue;
+    const target = { x: at.x - o.x, y: at.y - o.y };
+    const size = await content<{ innerWidth: number; innerHeight: number }>(ctx.tabId, f.frameId, 'geometry').catch(() => null);
+    if (!size || target.x < 0 || target.y < 0 || target.x > size.innerWidth || target.y > size.innerHeight) continue;
+    const p = await content<Prepared>(ctx.tabId, f.frameId, 'prepare', { target, kind, force }).catch(() => null);
+    if (!p) continue;
+    if (/^i?frame$/.test(p.tag)) { const deeper = await intoFrame(ctx, f.frameId, at, kind, force); if (deeper) return deeper; }
+    return { frameId: f.frameId, target, p, gx: at.x, gy: at.y };
+  }
+  return null;
+}
+
 async function locate(ctx: ActContext, target: any, kind: string, force?: boolean): Promise<Located> {
   const t = { ...target };
   let order: number[];
@@ -41,6 +58,11 @@ async function locate(ctx: ActContext, target: any, kind: string, force?: boolea
   for (const frameId of order) {
     try {
       const p = await content<Prepared>(ctx.tabId, frameId, 'prepare', { target: t, kind, force });
+      if (order.length === 1 && t.ref === undefined && /^i?frame$/.test(p.tag)) {
+        // A point inside an embedded page: what's under it there is what counts, not the frame around it.
+        const inner = await intoFrame(ctx, frameId, t, kind, force);
+        if (inner) return inner;
+      }
       const o = (await frameOrigin(ctx.tabId, frameId)) ?? { x: NaN, y: NaN };
       return { frameId, target: t, p, gx: p.x + o.x, gy: p.y + o.y };
     } catch (e) { firstErr ??= e; if (t.ref) break; }
@@ -57,8 +79,10 @@ async function gate(ctx: ActContext, step: Step, loc: Located): Promise<StepResu
   const decision = await hub().gate.mutate({
     tab: ctx.tabId, session: ctx.session, url: tab.url ?? '', kind: r.level as 'handoff' | 'approve',
     reason: r.reason ?? '', what: r.what ?? loc.p.what, step: step.do, why: ctx.why,
-    label: typeof loc.target.text === 'string' ? loc.target.text : undefined, frame: loc.frameId,
+    frame: loc.frameId,
   });
+  // The agent ended, or Stop came, while the user was deciding: a late yes is nobody's.
+  if (ctx.signal?.aborted) return { do: step.do, ok: false, gate: 'stopped', note: 'stopped' };
   if (decision === 'approved') return null;
   const notes: Record<string, string> = {
     'handoff-done': `the user did this step themselves (${r.reason}); take a new snapshot to see the result`,
@@ -69,6 +93,37 @@ async function gate(ctx: ActContext, step: Step, loc: Located): Promise<StepResu
   };
   return { do: step.do, ok: decision === 'handoff-done', gate: decision as StepResult['gate'], note: notes[decision] ?? decision };
 }
+
+/**
+ * Finds a step's element and clears it with the user. They may take minutes, and the page moves on meanwhile: after
+ * their yes it is found again, and must still be what they said yes to.
+ */
+async function cleared(ctx: ActContext, step: Step, target: any, kind: string, force?: boolean): Promise<{ loc: Located; stop?: StepResult }> {
+  const loc = await locate(ctx, target, kind, force);
+  const stop = await gate(ctx, step, loc);
+  if (stop || loc.p.risk.level === 'none') return { loc, stop: stop ?? undefined };
+  const now = await locate(ctx, target, kind, force);
+  if (now.p.what !== loc.p.what || now.p.risk.level !== loc.p.risk.level) throw new Error(`the page changed while the user was asked: ${loc.p.what} is now ${now.p.what}; take a new snapshot`);
+  return { loc: now };
+}
+
+/** Clears with the user what the keyboard would act on: a key needs no target, so what has the focus is judged. */
+async function clearFocused(ctx: ActContext, step: Step): Promise<StepResult | null> {
+  type Active = { iframe?: boolean; what: string; risk: Prepared['risk'] } | null;
+  const ask = (frameId: number) => content<Active>(ctx.tabId, frameId, 'active').catch(() => null);
+  let frameId = 0, a = await ask(0);
+  if (a?.iframe) {
+    a = null;
+    for (const f of await frames(ctx.tabId)) {
+      if (!f.frameId) continue;
+      const x = await ask(f.frameId);
+      if (x && !x.iframe && x.risk.level !== 'none') { a = x; frameId = f.frameId; break; }
+    }
+  }
+  return a ? gate(ctx, step, { frameId, target: {}, p: a as unknown as Prepared, gx: NaN, gy: NaN }) : null;
+}
+/** Keys that move around or do nothing by themselves. */
+const HARMLESS_KEY = /^(esc|escape|tab|arrow\w+|up|down|left|right|home|end|page_?up|page_?down|f\d+|shift|control|ctrl|alt|meta)$/i;
 
 async function osInput(ctx: ActContext, action: object) {
   return hub().osInput.mutate({ tab: ctx.tabId, ...action } as never);
@@ -233,9 +288,8 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
   }
 
   if (step.do === 'drag') {
-    const a = await locate(ctx, step.from, 'drag', step.force);
+    const { loc: a, stop } = await cleared(ctx, step, step.from, 'drag', step.force); if (stop) return stop;
     const b = await locate(ctx, step.to, 'drag', true);
-    const g = await gate(ctx, step, a); if (g) return g;
     await point(ctx, a, false, `Dragging ${short(a.p.what)}`);
     await point(ctx, b, false, `Dropping on ${short(b.p.what)}`);
     if (a.p.draggable || a.frameId !== b.frameId || isGecko && !step.trusted) {
@@ -250,14 +304,14 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
   }
 
   if (!hasTarget(step) && step.do === 'press') {
+    if (!HARMLESS_KEY.test(step.keys.split('+').at(-1)!)) { const g = await clearFocused(ctx, step); if (g) return g; }
     await pressKeys(ctx, step.keys, undefined, step.trusted);
     await settle(ctx);
     return ok(`pressed ${step.keys}`);
   }
   if (!hasTarget(step)) throw new Error(`${step.do} needs a target: ref, selector, text or x/y`);
 
-  const loc = await locate(ctx, step, step.do, (step as any).force);
-  const g = await gate(ctx, step, loc); if (g) return g;
+  const { loc, stop } = await cleared(ctx, step, step, step.do, (step as any).force); if (stop) return stop;
   const what = loc.p.what;
   if (loc.p.covered && !(step as any).force && ['click', 'hover', 'check'].includes(step.do)) {
     throw new Error(`${what} is covered by ${loc.p.covered}; close that first, or pass force=true`);
@@ -282,6 +336,7 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
       if (!loc.p.editable && loc.p.tag !== 'select') {
         // Typing into a non-field: click it first (search boxes behind a button), then type where focus lands.
         await clickAt(ctx, loc, {});
+        const g = await clearFocused(ctx, step); if (g) return g;
         if (!isGecko) await cdp.type(ctx.tabId, step.value);
         else await content(ctx.tabId, loc.frameId, 'type', { target: { selector: ':focus' }, value: step.value });
       } else await typeInto(ctx, loc, step.value, step.clear, step.trusted, step.at);
@@ -309,7 +364,7 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
         await sleep(200);
         const values = Array.isArray(step.value) ? step.value : [step.value];
         for (const v of values) {
-          const opt = await locate(ctx, { text: v }, 'click');
+          const { loc: opt, stop: no } = await cleared(ctx, step, { text: v }, 'click'); if (no) return no;
           await clickAt(ctx, opt, {});
         }
         return ok(`picked ${values.join(', ')} in ${what}`);
@@ -360,6 +415,8 @@ export async function act(ctx: ActContext, steps: Step[]) {
       while (S.paused && !ctx.signal?.aborted && S.stopGen === gen) await sleep(200);
       if (ctx.signal?.aborted || S.stopGen !== gen) { results.push({ do: step.do, ok: false, gate: 'stopped', note: 'stopped by the user' }); break; }
       let r: StepResult;
+      // The card is the user's to answer: while it's up, no step runs under it.
+      if (S.overlays.get(ctx.tabId)?.mode === 'waiting') { results.push({ do: step.do, ok: false, error: 'sutradhar is waiting for the user in this tab; wait for their answer' }); break; }
       try { r = await runStep(ctx, step); } catch (e) { r = { do: step.do, ok: false, error: (e as Error).message }; }
       results.push(r);
       if (!r.ok) break;

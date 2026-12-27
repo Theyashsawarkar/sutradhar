@@ -73,6 +73,12 @@ async function screenshot(input: { tab: number; full?: boolean; ref?: string; fo
   return { mime: `image/${format}`, data: url.slice(url.indexOf(',') + 1) };
 }
 
+/** Takes sutradhar's marks (glow, pill, card) off a tab it gives back. */
+async function unmark(tab: number) {
+  S.overlays.delete(tab);
+  await content(tab, 0, 'overlay', { mode: 'idle' }).catch(() => {});
+}
+
 export const browserRouter = t.router({
   info: p.query(() => ({ hello: S.hello, osInput: S.osInput })),
 
@@ -94,7 +100,7 @@ export const browserRouter = t.router({
       }),
     close: p.input(Tab).mutation(async ({ input }) => {
       // A borrowed tab is the user's: it is handed back, never closed.
-      if (S.lentTabs.has(input.tab)) { S.lentTabs.delete(input.tab); S.agentTabs.delete(input.tab); return 'returned'; }
+      if (S.lentTabs.has(input.tab)) { S.lentTabs.delete(input.tab); S.agentTabs.delete(input.tab); await unmark(input.tab); return 'returned'; }
       await ext.tabs.remove(input.tab); S.agentTabs.delete(input.tab); return 'closed';
     }),
     /**
@@ -109,7 +115,7 @@ export const browserRouter = t.router({
       for (const [tab, owner] of [...S.agentTabs]) {
         if (live.has(owner)) continue;
         S.agentTabs.delete(tab);
-        if (S.lentTabs.delete(tab)) returned++;
+        if (S.lentTabs.delete(tab)) { returned++; await unmark(tab); }
         else close.push(tab);
       }
       for (const t of await ext.tabs.query({})) if ((t.url ?? '').startsWith(idle) && !close.includes(t.id)) close.push(t.id);

@@ -79,6 +79,16 @@ export function hub() {
 export async function content<T = any>(tabId: number, frameId: number, op: string, args: object = {}, once = false): Promise<T> {
   const ask = () => ext.tabs.sendMessage(tabId, { to: 'content', op, args }, { frameId });
   let r: any;
+  if (once) {
+    // Make sure the page can hear first, then send it one single time. A click that takes the page elsewhere
+    // ends in the same "no receiver" error as a page that never heard it, so no error is a reason to ask again.
+    const hears = () => ext.tabs.sendMessage(tabId, { to: 'content', op: 'ping' }, { frameId }).catch(() => undefined);
+    if (!(await hears())) await inject(tabId);
+    r = await ask().catch(() => undefined);
+    if (r === undefined) throw new Error('the page went before it answered: it may or may not have happened, so look before you repeat it');
+    if (r?.error) throw new Error(r.error);
+    return r?.value as T;
+  }
   try {
     r = await ask();
   } catch (e) {
@@ -86,8 +96,6 @@ export async function content<T = any>(tabId: number, frameId: number, op: strin
     await inject(tabId);
     r = await ask();
   }
-  // No answer: the page may have acted and gone. `once`: then it is never asked again.
-  if (r === undefined && once) throw new Error('the page did not answer: it may or may not have happened');
   if (r === undefined) { await inject(tabId); r = await ask(); }
   if (!r) throw new Error(`frame ${frameId} of tab ${tabId} did not answer (a browser page that extensions can't touch?)`);
   if (r.error) throw new Error(r.error);

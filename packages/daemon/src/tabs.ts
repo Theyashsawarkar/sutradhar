@@ -5,8 +5,8 @@
 // run of one browser. They're turned into the browser's numbers, and back, at
 // the one place where frames go to and come from a browser (daemon.ts).
 
-/** Seconds since 2025: a later daemon starts above every id an earlier one gave out. */
-let next = Math.floor(Date.now() / 1000) - 1_735_689_600;
+/** Milliseconds since 2025: a later daemon starts above every id an earlier one gave out, however many tabs it listed. */
+let next = Date.now() - 1_735_689_600_000;
 
 interface Run { native: Map<number, number>; ours: Map<number, number> }
 const runs = new Map<string, Run>();

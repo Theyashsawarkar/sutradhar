@@ -10,7 +10,7 @@ import { dirname } from 'node:path';
 import { createPeer, type Frame } from '../../protocol/src/rpc.ts';
 import { createLineReader } from '../../protocol/src/framing.ts';
 import type { BrowserRouter } from '../../../extension/src/background/router.ts';
-import { agentRouter, type AgentRouter } from './agent-router.ts';
+import { agentRouter, LIMIT_MS, type AgentRouter } from './agent-router.ts';
 import { createMcpServer, draining, SocketTransport } from './mcp.ts';
 import { barChanged, watchTarget, writeBar } from './bar.ts';
 import { ensureBrowser } from './browser.ts';
@@ -21,8 +21,8 @@ import { paths } from './paths.ts';
 import { acquireLock, activatedFds, checkSocketPath, leftover, privateDir } from './runtime.ts';
 import { D, log, sweepTabs, TAB_IDLE_MS, type Conn } from './state.ts';
 import { t } from './trpc.ts';
-import { settleAll } from './gates.ts';
-import { handback, pause, resume, stopAll, takeover } from './control.ts';
+import { settleAll, settleFor } from './gates.ts';
+import { handback, pause, resume, stopAll, takeover, pausedMs } from './control.ts';
 import { focusWindow } from './osinput.ts';
 import { recorder, startRecording, stopRecording, workingTab } from './record.ts';
 import { z } from 'zod';
@@ -73,25 +73,32 @@ export type RootRouter = typeof rootRouter;
 
 let connSeq = 0;
 
+/** How long a browser may take to answer. act has its own limit, which also counts cards and Pause (agent-router's call()). */
+function browserLimit(path: string, input: any): number {
+  if (path === 'page.act') return 0;
+  if (path === 'page.pdf') return 5 * 60000;   // Firefox and Zen show the user a save dialog
+  return LIMIT_MS + (Number(input?.timeout) || 0);
+}
+
 /** One connection's end in the daemon: frames in, frames out. Agent sockets, browsers and MCP sessions all go through it. */
 function attach(send: (f: Frame) => void) {
   const conn: Conn = { id: ++connSeq };
-  const peer = createPeer<BrowserRouter>({ router: rootRouter, ctx: () => ({ conn }), send, idPrefix: 'd',
+  const peer = createPeer<BrowserRouter>({ router: rootRouter, ctx: () => ({ conn }), send, idPrefix: 'd', limit: browserLimit, stoodStill: pausedMs,
     // A browser only ever hears its own tab numbers, and agents only ours.
     translate: {
       out: (_path, input) => toBrowser(conn.run!, input),
       back: (path, data) => fromBrowser(conn.run!, path, data),
       in: (_path, input) => (conn.role === 'browser' ? inbound(conn.run!, input) : input),
     } });
-  clients.set(conn.id, peer.client);
+  clients.set(conn.id, { client: peer.client, cancelAll: peer.cancelAll });
   const gone = () => {
-    peer.close('peer disconnected');
+    peer.close(conn.role === 'browser' ? 'the browser went away in the middle of this, so it may or may not have happened: look before you repeat it' : 'peer disconnected');
     clients.delete(conn.id);
     if (conn.role === 'browser' && conn.browserId) {
       const b = D.browsers.get(conn.browserId);
       if (b && b.client === peer.client) {
         D.browsers.delete(conn.browserId);
-        D.gone.set(conn.browserId, { run: b.run, at: Date.now() });
+        D.gone.set(conn.browserId, { run: b.run, profile: b.hello.profile, at: Date.now() });
         // A gate waiting in a browser that went away can't be answered there.
         for (const g of [...D.gates.values()]) if (g.browserId === conn.browserId) g.resolve('stopped');
         log({ browser: conn.browserId, event: 'disconnected' });
@@ -105,6 +112,7 @@ function attach(send: (f: Frame) => void) {
       } else if (s) {
         for (const ac of s.calls) ac.abort();
         D.sessions.delete(conn.sessionId);
+        settleFor({ session: s.id });
         log({ session: conn.sessionId, event: 'session-end' });
         sweepTabs();
         barChanged();

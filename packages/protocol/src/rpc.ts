@@ -27,12 +27,18 @@ export interface PeerOptions<Ctx> {
   /** Prepended to every outgoing call's path ("hub." → the remote's `hub` sub-router). */
   pathPrefix?: string;
   /** Rewrites what crosses the pipe (the daemon: its own tab ids ⇄ the browser's). `out` may throw: the call fails unsent. */
+  /** How long a call may wait for its answer (ms; 0 or none: for good). Nothing is waited for longer, whoever asked. */
+  limit?: (path: string, input: unknown) => number;
+  /** Milliseconds that don't count towards a limit, so far (the user's Pause). */
+  stoodStill?: () => number;
   translate?: { out: (path: string, input: unknown) => unknown; back: (path: string, data: unknown) => unknown; in: (path: string, input: unknown) => unknown };
 }
 
 export interface Peer<Remote extends AnyTRPCRouter> {
   client: TRPCClient<Remote>;
   handle: (frame: Frame) => void;
+  /** Fails every call still waiting; the pipe stays. */
+  cancelAll: (reason: string) => void;
   /** Fails every call still waiting (the pipe is gone). */
   close: (reason?: string) => void;
 }
@@ -52,7 +58,9 @@ export function createPeer<Remote extends AnyTRPCRouter, Ctx = unknown>(opts: Pe
         return () => {};
       }
       const id = `${opts.idPrefix ?? ''}${++seq}`;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const onAbort = () => {
+        clearTimeout(timer);
         if (waiting.delete(id)) {
           opts.send({ t: 'cancel', id });
           observer.error(clientError({ code: 'CLIENT_CLOSED_REQUEST', message: 'cancelled' }));
@@ -60,11 +68,13 @@ export function createPeer<Remote extends AnyTRPCRouter, Ctx = unknown>(opts: Pe
       };
       waiting.set(id, {
         resolve: (data) => {
+          clearTimeout(timer);
           op.signal?.removeEventListener('abort', onAbort);
           observer.next({ result: { type: 'data', data: opts.translate ? opts.translate.back(op.path, data) : data } as never });
           observer.complete();
         },
         reject: (err) => {
+          clearTimeout(timer);
           op.signal?.removeEventListener('abort', onAbort);
           observer.error(clientError(err));
         },
@@ -79,10 +89,24 @@ export function createPeer<Remote extends AnyTRPCRouter, Ctx = unknown>(opts: Pe
         opts.send({ t: 'req', id, path: (opts.pathPrefix ?? '') + op.path, type: op.type, input: opts.translate ? opts.translate.out(op.path, op.input) : op.input });
       } catch (e) {
         waiting.delete(id);
+        clearTimeout(timer);
         op.signal?.removeEventListener('abort', onAbort);
         observer.error(clientError({ code: 'BAD_REQUEST', message: (e as Error)?.message ?? String(e) }));
       }
+      const ms = waiting.has(id) && opts.limit?.(op.path, op.input);
+      const sent = Date.now(), still = opts.stoodStill?.() ?? 0;
+      const look = () => {
+        const w = waiting.get(id);
+        if (!w || !ms) return;
+        const left = ms - (Date.now() - sent - ((opts.stoodStill?.() ?? 0) - still));
+        if (left > 0) { timer = setTimeout(look, Math.max(left, 50)); return; }
+        waiting.delete(id);
+        opts.send({ t: 'cancel', id });
+        w.reject({ code: 'TIMEOUT', message: `no answer after ${Math.round(ms / 1000)} s, so it was stopped. It may or may not have happened: look before you repeat it.` });
+      };
+      if (ms) timer = setTimeout(look, ms);
       return () => {
+        clearTimeout(timer);
         if (waiting.delete(id)) opts.send({ t: 'cancel', id });
       };
     });
@@ -134,6 +158,9 @@ export function createPeer<Remote extends AnyTRPCRouter, Ctx = unknown>(opts: Pe
           running.get(frame.id)?.abort();
           break;
       }
+    },
+    cancelAll(reason) {
+      for (const [id, w] of [...waiting]) { waiting.delete(id); opts.send({ t: 'cancel', id }); w.reject({ code: 'CLIENT_CLOSED_REQUEST', message: reason }); }
     },
     close(reason = 'connection closed') {
       closed = true;

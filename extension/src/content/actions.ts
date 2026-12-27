@@ -2,7 +2,7 @@
 // through CDP and only asks this file to find, scroll to and check the
 // element; on Firefox/Zen these synthetic events are the input.
 
-import { describe, hasBox, isEditable, isSecretField, isVisible, refFor, roleOf } from './dom.ts';
+import { describe, hasBox, isEditable, isSecretField, isVisible, refFor, roleOf, shadowOf } from './dom.ts';
 import { locate } from './snapshot.ts';
 import { stepRisk, type Risk, type RiskConfig } from './risk.ts';
 import { state } from './hooks.ts';
@@ -120,7 +120,7 @@ function linkInfo(el: Element): { href?: string; newTab?: boolean } {
 function deepHit(x: number, y: number): Element | null {
   let el = document.elementFromPoint(x, y);
   while (el) {
-    const sr = (el as any).openOrClosedShadowRoot ?? el.shadowRoot;
+    const sr: any = shadowOf(el);
     const inner = sr?.elementFromPoint?.(x, y);
     if (!inner || inner === el) break;
     el = inner;

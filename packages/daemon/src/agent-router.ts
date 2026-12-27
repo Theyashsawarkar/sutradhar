@@ -13,7 +13,7 @@ import { needsApproval } from './config.ts';
 import { barChanged, noteCall } from './bar.ts';
 import { openGate } from './gates.ts';
 import { MIME, osAct } from './hub-router.ts';
-import { takeover, whileUserHasControl } from './control.ts';
+import { pausedMs, stillStopped, whileUserHasControl } from './control.ts';
 import { homeBrowser, noHome } from './home.ts';
 import { runOfTab } from './tabs.ts';
 import { frame, recorder, startRecording, stopRecording } from './record.ts';
@@ -33,13 +33,13 @@ export function sessionFor(ctx: Ctx, name?: string): Session {
   if (!s) {
     const base = (name || 'agent').replace(/[^\w.-]/g, '').slice(0, 24) || 'agent';
     const id = `${base}#${D.tag}.${++D.seq}`;
-    s = { id, name: base, tabs: new Set(), started: Date.now(), stopped: false, calls: new Set(), cwd: ctx.conn.cwd };
+    s = { id, name: base, tabs: new Set(), lent: new Set(), started: Date.now(), stopped: stillStopped(), calls: new Set(), cwd: ctx.conn.cwd };
     D.sessions.set(id, s);
     ctx.conn.sessionId = id;
     log({ session: id, event: 'session-start' });
   }
   s.lastUsed = Date.now();
-  if (s.stopped) throw new TRPCError({ code: 'FORBIDDEN', message: 'The user pressed Stop. Ask them before you carry on; they can resume from the extension panel or with `sutradhar resume`.' });
+  if (s.stopped) { stillStopped(); throw new TRPCError({ code: 'FORBIDDEN', message: 'The user pressed Stop. Ask them before you carry on; they can resume from the extension panel or with `sutradhar resume`.' }); }
   return s;
 }
 
@@ -77,6 +77,15 @@ async function browserFor(s: Session): Promise<BrowserConn> {
   return b;
 }
 
+/** `tab` becomes the session's current one, in whichever browser it is. */
+function current(s: Session, tab: number | undefined) {
+  s.tab = tab;
+  if (tab === undefined) return;
+  s.lost = undefined;   // it has a tab again: nothing left to tell
+  const b = [...D.browsers.values()].find((x) => x.run === runOfTab(tab));
+  if (b) s.browserId = b.id;
+}
+
 /** Said once, on the first call after the session's current tab went with its browser. */
 function sayLost(s: Session) {
   if (!s.lost) return;
@@ -97,7 +106,7 @@ async function tabFor(s: Session, tab?: number, open = true): Promise<{ b: Brows
       sayLost(s);
       if (b && b.run !== run) { b = undefined; run = undefined; }
     }
-    if (!b) { s.tabs.delete(id); if (s.tab === id) s.tab = undefined; throw fail('NOT_FOUND', `tab ${id} is gone (closed, or its browser went away); call tabs`); }
+    if (!b) { s.tabs.delete(id); s.lent.delete(id); if (s.tab === id) s.tab = undefined; throw fail('NOT_FOUND', `tab ${id} is gone (closed, or its browser went away); call tabs`); }
     if (!s.tabs.has(id)) {
       const info = await b.client.tabs.get.query({ tab: id }).catch(() => null);
       if (!info) throw fail('NOT_FOUND', `tab ${id} doesn't exist; call tabs`);
@@ -112,16 +121,16 @@ async function tabFor(s: Session, tab?: number, open = true): Promise<{ b: Brows
   if (!open) throw fail('PRECONDITION_FAILED', 'no tab yet: open one with tab_open or navigate');
   // Its own tab, in the background: the user keeps working in theirs.
   const info = await b.client.tabs.open.mutate({ url: 'about:blank', session: s.id, group: SUTRA, active: false, wait: false });
-  s.tabs.add(info.id); s.tab = info.id;
+  s.tabs.add(info.id); current(s, info.id);
   return { b, tab: info.id };
 }
 
 /** How long a call may take: nothing hangs for good (two eval_js calls once sat there for three days). */
-const LIMIT_MS = Number(process.env.SUTRADHAR_CALL_LIMIT_MS) || 60000;
+export const LIMIT_MS = Number(process.env.SUTRADHAR_CALL_LIMIT_MS) || 60000;
 
 /** Time this session's calls stood still for the user: cards waiting for them, and Pause. */
 function heldMs(s: Session, now = Date.now()) {
-  let ms = (s.held ?? 0) + takeover.total + (takeover.paused ? now - takeover.since : 0);
+  let ms = (s.held ?? 0) + pausedMs(now);
   for (const g of D.gates.values()) if (g.session === s.id) ms += now - g.created;
   return ms;
 }
@@ -142,12 +151,15 @@ async function call<T>(s: Session, tool: string, detail: Record<string, unknown>
     // While the user has taken over, a call waits (it doesn't fail) until they hand back.
     await whileUserHasControl(ac.signal);
     const work = fn(ac.signal);
-    const r = !limit ? await work : await Promise.race([work, new Promise<never>((_ok, stop) => {
+    const r = await Promise.race([work, new Promise<never>((_ok, stop) => {
+      ac.signal.addEventListener('abort', () => stop(new Error('stopped')), { once: true });
+      if (!limit) return;
       const look = () => {
         const left = limit - (Date.now() - started - (heldMs(s) - held));
         if (left > 0) { timer = setTimeout(look, Math.max(left, 50)); return; }
-        late = true; ac.abort();   // the steps not begun yet are cancelled in the page too
+        late = true;
         stop(new Error(`no answer after ${Math.round(limit / 1000)} s, so it was stopped. It may or may not have happened: look before you repeat it.`));
+        ac.abort();   // the steps not begun yet are cancelled in the page too
       };
       timer = setTimeout(look, limit);
     })]);
@@ -161,13 +173,35 @@ async function call<T>(s: Session, tool: string, detail: Record<string, unknown>
   } finally { clearTimeout(timer); s.calls.delete(ac); s.lastUsed = Date.now(); barChanged(); }
 }
 
-async function approve(s: Session, b: BrowserConn, tab: number, title: string, what: string, why?: string, kind: 'approve' | 'eval' | 'cookies' = 'approve') {
-  const info = await b.client.tabs.get.query({ tab }).catch(() => ({ url: '' }));
-  const rule = needsApproval(info.url, kind);
+/** `about`: the site it concerns, when that isn't the tab's. */
+async function approve(s: Session, b: BrowserConn, tab: number, title: string, what: string, why?: string, kind: 'approve' | 'eval' | 'cookies' = 'approve', about?: string) {
+  const url = about ?? (await b.client.tabs.get.query({ tab }).catch(() => ({ url: '' }))).url;
+  const rule = needsApproval(url, kind);
   if (rule === 'allow') return;
   if (rule === 'deny') throw new TRPCError({ code: 'FORBIDDEN', message: 'the user turned this off for this site' });
-  const o = await openGate({ kind: 'approve', session: s.id, browserId: b.id, tab, url: info.url, title, what, why });
+  const o = await openGate({ kind: 'approve', session: s.id, browserId: b.id, tab, url, title, what, why });
   if (o !== 'approved') throw new TRPCError({ code: 'FORBIDDEN', message: o === 'timeout' ? 'the user did not answer in time' : o === 'stopped' ? 'the user pressed Stop' : 'the user said no' });
+}
+
+/**
+ * An extension before 0.1.15 doesn't know `once` and drops it: it may repeat a click with the real mouse, or in
+ * the page the click led to. There, the click goes to a ref (which no other page has) and never to the mouse.
+ * shortcut: for browsers whose extension hasn't updated yet, remove two releases after 0.1.15.
+ */
+async function onceOnly(b: BrowserConn, tab: number, steps: any[]): Promise<any[]> {
+  if (!steps.some((x) => x.do === 'click' && x.once) || !olderThan(b.hello.extension, '0.1.15')) return steps;
+  return Promise.all(steps.map(async (x) => {
+    if (x.do !== 'click' || !x.once) return x;
+    const { selector, text, x: _x, y: _y, ...rest } = x;
+    const ref = x.ref ?? ((selector ?? text) ? (await b.client.page.find.query({ tab, query: selector ?? text, limit: 1 }))[0]?.ref : undefined);
+    if (!ref) throw fail('PRECONDITION_FAILED', `${b.hello.name}'s sutradhar extension (${b.hello.extension}) is too old to promise one click only: update it, or click by ref`);
+    return { ...rest, ref, trusted: false };
+  }));
+}
+export function olderThan(v: string, than: string) {
+  const [a, b] = [v, than].map((x) => x.split('.').map(Number));
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+  return false;
 }
 
 const tabLine = (x: any, s: Session) => `${x.id}${x.active ? '*' : ''}  ${x.agent === s.id ? `[yours${x.group ? ' · ' + x.group : ''}] ` : x.agent ? `[${x.agent}] ` : ''}${x.title || '(untitled)'} — ${x.url}`;
@@ -217,7 +251,7 @@ export const agentRouter = t.router({
       const s = sessionFor(ctx); const b = await browserFor(s);
       return call(s, 'tab_open', { url: input.url }, async () => {
         const info = await b.client.tabs.open.mutate({ url: input.url, session: s.id, group: SUTRA, active: !!input.front });
-        s.tabs.add(info.id); s.tab = info.id;
+        s.tabs.add(info.id); current(s, info.id);
         return tabLine(info, s);
       });
     }),
@@ -225,7 +259,7 @@ export const agentRouter = t.router({
   tab_close: agentProc.meta({ description: 'Close one of your tabs (a tab the user lent you is handed back instead). Close each tab once you are done with it; when your session ends, every tab you opened is closed for you.' }).input(z.object({ tab: z.number() })).mutation(async ({ ctx, input }) => {
     const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
     const how = await call(s, 'tab_close', { tab }, () => b.client.tabs.close.mutate({ tab }));
-    s.tabs.delete(tab); if (s.tab === tab) s.tab = [...s.tabs].at(-1);
+    s.tabs.delete(tab); s.lent.delete(tab); if (s.tab === tab) current(s, [...s.tabs].at(-1));
     return how === 'returned' ? `tab ${tab} handed back to the user (it's theirs: not closed)` : `closed tab ${tab}`;
   }),
 
@@ -248,8 +282,10 @@ export const agentRouter = t.router({
     .mutation(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const b = await browserFor(s);
       const info = await b.client.tabs.get.query({ tab: input.tab });
+      if (s.tabs.has(input.tab)) { current(s, input.tab); return `tab ${input.tab} is already yours: ${info.title}`; }
+      if (info.agent && D.sessions.has(info.agent)) throw fail('FORBIDDEN', `tab ${input.tab} belongs to another agent (${info.agent})`);
       await approve(s, b, input.tab, `Let ${s.name} use this tab`, info.title, input.why);
-      s.tabs.add(input.tab); s.tab = input.tab;
+      s.tabs.add(input.tab); s.lent.add(input.tab); current(s, input.tab);
       await b.client.tabs.claim.mutate({ tab: input.tab, session: s.id, lent: true });
       return `tab ${input.tab} is yours to use: ${info.title}`;
     }),
@@ -310,8 +346,9 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
     .mutation(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
       if (input.why) s.why = input.why;
+      const steps = await onceOnly(b, tab, input.steps);
       const r = await call(s, 'act', { tab, steps: input.steps.map((x) => x.do).join(',') }, (signal) =>
-        b.client.page.act.mutate({ tab, session: s.id, why: input.why, steps: input.steps }, { signal }), actLimit(input.steps as never));
+        b.client.page.act.mutate({ tab, session: s.id, why: input.why, steps }, { signal }), actLimit(input.steps as never));
       if (recorder.current?.tab === tab) void b.client.page.screenshot.query({ tab, format: 'jpeg', quality: 75, maxWidth: 1280 }).then((i) => frame(tab, i.data)).catch(() => {});
       const lines = r.results.map((x: any, i: number) => `${i + 1}. ${x.do}: ${x.ok ? 'ok' : 'FAILED'}${x.gate ? ` [${x.gate}]` : ''}${x.note ? ' — ' + x.note : ''}${x.error ? ' — ' + x.error : ''}`);
       if (r.results.length < input.steps.length) lines.push(`(${input.steps.length - r.results.length} step(s) not run)`);
@@ -426,7 +463,7 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
       if (input.action === 'list') return (await b.client.windows.list.query()).map((w: any) => `${w.id}${w.focused ? '*' : ''} ${w.width}x${w.height} ${w.state}${w.incognito ? ' private' : ''}`).join('\n');
       if (input.action === 'create') {
         const w = await b.client.windows.create.mutate({ url: input.url, incognito: input.incognito, width: input.width, height: input.height });
-        if (w.tab !== undefined) { s.tabs.add(w.tab); s.tab = w.tab; await b.client.tabs.claim.mutate({ tab: w.tab, session: s.id }); }
+        if (w.tab !== undefined) { s.tabs.add(w.tab); current(s, w.tab); await b.client.tabs.claim.mutate({ tab: w.tab, session: s.id }); }
         return `window ${w.id} with tab ${w.tab}`;
       }
       const { tab } = await tabFor(s, input.tab);
@@ -466,7 +503,8 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
   cookies: agentProc.meta({ description: "Read a site's cookies (asks the user first unless allowed for the site).", untrusted: true })
     .input(z.object({ url: z.string(), why: z.string() })).mutation(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s);
-      await approve(s, b, tab, `Read cookies of ${input.url}`, '', input.why, 'cookies');
+      // The rule that counts is the one for the site the cookies belong to, not for the tab it's asked from.
+      await approve(s, b, tab, `Read cookies of ${input.url}`, '', input.why, 'cookies', input.url);
       return JSON.stringify(await b.client.data.cookies.query({ url: input.url }), null, 1);
     }),
 
@@ -482,8 +520,8 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
   handoff: agentProc.meta({ description: "Hand a step to the user and wait: logging in, a CAPTCHA, a 2FA code, a payment, anything only they should do. They're notified at once, do it in the tab, press Done; you get done / declined / timeout." })
     .input(z.object({ ...TabArg, task: z.string().describe('What the user should do, short: "Log in to your bank"'),
       steps: z.array(z.string()).optional().describe('The steps, in order, shown numbered with a picture each: ["Press Buy Now", "Log in with your phone number and OTP", "At the address step, press Done here"]'),
-      ref: z.string().optional().describe('Snapshot ref of the element to press or fill: it is ringed on the page, with an arrow from the card'),
-      why: z.string().optional(), timeoutMinutes: z.number().optional() }))
+      ref: z.string().optional().describe('Snapshot ref of the element to press or fill (not one inside a frame): it is ringed on the page, with an arrow from the card'),
+      why: z.string().optional(), timeoutMinutes: z.number().positive().max(1440).optional() }))
     .mutation(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
       const info = await b.client.tabs.get.query({ tab });

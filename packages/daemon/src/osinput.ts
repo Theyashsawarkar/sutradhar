@@ -37,7 +37,8 @@ export interface Geometry {
   innerScreenX?: number; innerScreenY?: number; screenX: number; screenY: number; tabTitle: string; title: string; windowFocused: boolean; active: boolean;
 }
 
-export async function findWindow(kind: string, title: string): Promise<Node> {
+/** `sure`: the browser says the tab's own window has the focus, which settles it when two windows show the same title. */
+export async function findWindow(kind: string, title: string, sure?: boolean): Promise<Node> {
   const tree = JSON.parse(await sway('-t', 'get_tree')) as Node;
   const re = APP_IDS[kind] ?? /./;
   const wins: Node[] = [];
@@ -48,9 +49,13 @@ export async function findWindow(kind: string, title: string): Promise<Node> {
   walk(tree);
   if (!wins.length) throw new Error(`no ${kind} window found in sway`);
   const t = title.slice(0, 40);
-  const byTitle = wins.filter((w) => t && (w.name ?? '').includes(t));
+  // "Title — Zen Browser": the title first, then the browser's name. (A page called "e" is in every window's name.)
+  const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const full = flat(title);
+  const byTitle = wins.filter((w) => { const n = flat(w.name ?? ''); return full && (n === full || (n.startsWith(full) && /^\s?[—–-]/.test(n.slice(full.length))) || (full.length >= 12 && n.includes(flat(t)))); });
   // Never another window of the same family: real input would land in it.
   if (!byTitle.length && wins.length > 1) throw new Error(`can't tell which ${kind} window shows "${t}"`);
+  if (byTitle.length > 1 && sure === false) throw new Error(`${byTitle.length} ${kind} windows show "${t}", and the tab's isn't the one in front`);
   const pool = byTitle.length ? byTitle : wins;
   return pool.find((w) => w.focused) ?? pool.find((w) => w.visible) ?? pool[0];
 }

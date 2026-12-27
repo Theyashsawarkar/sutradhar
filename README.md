@@ -311,11 +311,13 @@ Everything Claude in Chrome's tools did maps here: `read_page` → `snapshot`,
 ## Command line
 
 ```
-sutradhar status              what's connected: browsers, agent sessions, waiting steps
+sutradhar status              what's connected: browsers (yours, and "other browsers"), agent sessions, waiting steps
+sutradhar browser             open your browser when it isn't connected (once, whoever asks)
+sutradhar bar                 what it's doing right now, as JSON for a status bar
 sutradhar stop                stop every agent now
 sutradhar resume              let stopped agents carry on (from a terminal)
-sutradhar watch               bring the tab sutradhar is working in to the front
-sutradhar pause | handback    take over (agents wait between steps) / give control back
+sutradhar watch               go to the tab that waits for you, else the one it's working in
+sutradhar pause | handback    take over (agents wait between steps) / give control back; pause --toggle does either
 sutradhar record start|stop [--webm]
                               film sutradhar's tab (pointer and captions included)
 sutradhar log [-n N]          recent actions
@@ -329,13 +331,27 @@ sutradhar daemon | host       the daemon; the native-messaging host
 **Stop** is also the red button in the toolbar panel and on the page while an
 agent acts. In Vayu, **Super+Shift+Delete** runs `sutradhar stop` from anywhere.
 A stopped agent's calls fail with "the user pressed Stop" until you resume
-(panel, or `sutradhar resume` in a terminal).
+(panel, or `sutradhar resume` in a terminal). An agent that reconnects is
+still stopped, for ten minutes and as long as it keeps trying.
+
+**Status bar.** The daemon writes `bar.json` beside its socket whenever what
+it's doing changes: `class` is `none`, `working`, `waiting` (a step needs you)
+or `paused`, with a text and a tooltip in waybar's shape. Watch the file, or set
+`SUTRADHAR_BAR_SIGNAL=N` and it signals waybar (`RTMIN+N`). Nothing polls.
+
+**Limits.** No call waits for a browser longer than 60 s, plus the time an
+`act` or a wait asked for; your cards and Pause don't count. After a limit, or
+a browser that went away in the middle, the error says the step may or may not
+have happened. A click with `once: true` (a Post button) is sent one time only.
 
 ## Settings
 
 `~/.config/sutradhar/config.toml` (all optional):
 
 ```toml
+[browsers]
+home = "zen"         # your own browser, where everything happens unless an agent names another (default: the system's default browser)
+
 [handoff]
 timeout_minutes = 15
 reminder_minutes = 5
@@ -366,7 +382,9 @@ The toolbar panel's "Ask before…" boxes set the `approve` and `eval` rules for
 | `SUTRADHAR_MCP_SOCKET` | where the daemon serves MCP sessions (default `mcp.sock` beside the socket) |
 | `SUTRADHAR_AGENT` | the agent's name for `mcp` and `call` |
 | `SUTRADHAR_SESSION` | the session `sutradhar call` uses (default: one per terminal); it keeps its tabs between calls and ends after 30 idle minutes |
-| `SUTRADHAR_BROWSER` | the browser agents use first when several are connected (`zen`, `chrome`…) |
+| `SUTRADHAR_BROWSER` | your own browser (`zen`, `chrome`…), before `[browsers] home`: the only one used unless an agent names another |
+| `SUTRADHAR_BAR_SIGNAL` | the real-time signal waybar gets when `bar.json` changes |
+| `SUTRADHAR_CALL_LIMIT_MS` | how long a call may take (default 60000) |
 | `SUTRADHAR_NO_OS_INPUT` | turn the real mouse/keyboard off |
 
 Files: the log is `~/.local/state/sutradhar/log.jsonl`; downloads saved by

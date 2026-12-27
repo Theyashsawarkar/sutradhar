@@ -4,6 +4,7 @@
 import {
   allElements, deepQueryAll, describe, elementForRef, hasBox, INTERACTIVE, isVisible, looksClickable, nameOf, refFor,
   renderedChildren, roleOf, statesOf, textOf, valueOf,
+  shadowOf,
 } from './dom.ts';
 
 export interface SnapshotOptions {
@@ -206,7 +207,7 @@ export function locate(t: { ref?: string; selector?: string; text?: string; x?: 
     let el = document.elementFromPoint(t.x, t.y) ?? undefined;
     // Into open/closed shadow roots.
     while (el) {
-      const sr = (el as any).openOrClosedShadowRoot ?? el.shadowRoot;
+      const sr: any = shadowOf(el);
       const inner = sr?.elementFromPoint?.(t.x, t.y);
       if (!inner || inner === el) break;
       el = inner;
