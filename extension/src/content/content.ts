@@ -4,13 +4,13 @@
 import { find, locate, snapshot } from './snapshot.ts';
 import { pageMarkdown } from './markdown.ts';
 import {
-  armFiles, scrollPoint, fileInputFor, filesTaken, focusEnd, focusStart, prepare, scroll, selectAllIn, selectOption, synthClear, synthClick, synthDrag, synthHover, synthKey,
+  armFiles, scrollPoint, fileInputFor, filesTaken, focusEnd, focusStart, prepare, pressedBy, scroll, selectAllIn, selectOption, synthClear, synthClick, synthDrag, synthHover, synthKey,
   synthType, target, upload, waitFor,
 } from './actions.ts';
-import { DEFAULT_RISK, keyRisk, stepRisk, type KeyKind, type RiskConfig } from './risk.ts';
-import { caption, cursorPos, keyChip, moveCursor, noteStepTarget, restCursor, setOverlay } from './overlay.ts';
+import { DEFAULT_RISK, keyRisk, stepRisk, type KeyKind, type Risk, type RiskConfig } from './risk.ts';
+import { caption, cursorPos, keyChip, makeWay, moveCursor, noteStepTarget, restCursor, setOverlay } from './overlay.ts';
 import { hookFirefoxPage, listenForErrors, listenToMainWorld, state } from './hooks.ts';
-import { describe, shadowOf } from './dom.ts';
+import { deepActive, describe, holdsPage } from './dom.ts';
 
 declare const chrome: any;
 const ext: any = (globalThis as any).browser ?? chrome;
@@ -40,6 +40,11 @@ function start() {
     if (r?.overlay && window.top === window) setOverlay(r.overlay);
   }).catch(() => {});
 
+  // The last look, in the same breath as the press: the background has judged this and asked the user already, so
+  // this only stops what changed in between.
+  const refuse = (r: Risk) => { if (r.level === 'handoff') throw new Error(`the page changed: this would now press ${r.what ?? 'something'}, which only the user does`); };
+  const mine = (el: Element) => refuse(stepRisk('click', el, risk));
+
   const ops: Record<string, (a: any) => unknown> = {
     ping: () => ({ url: location.href, top: window.top === window }),
     mode: (a) => { state.agent = !!a.agent; if (a.risk) risk = a.risk; return true; },
@@ -51,24 +56,27 @@ function start() {
      * What a click or a key would really reach here, right now, and its risk: at a point, on an element, or whatever
      * has the focus. An embedded page is answered with where it is (`frame`), for the caller to ask inside it.
      */
-    judge: (a: { x?: number; y?: number; target?: any; keys?: KeyKind[] }) => {
-      let el: Element | null | undefined;
-      if (a.x !== undefined) el = locate({ x: a.x, y: a.y });
-      else if (a.target) el = target(a.target);
-      else {
-        el = document.activeElement;
-        for (let inner; el && (inner = (shadowOf(el) as any)?.activeElement); ) el = inner;
-        if (el === document.body) el = undefined;
-      }
-      if (el && /^i?frame$/.test(el.localName)) return { frame: frameSlot(el as HTMLIFrameElement) };
+    judge: (a: { x?: number; y?: number; target?: any; px?: number; py?: number; keys?: KeyKind[] }) => {
+      if (a.x !== undefined) makeWay(a.x, a.y!);
+      const el = a.x !== undefined ? locate({ x: a.x, y: a.y }) : a.target ? target(a.target) : deepActive();
+      if (el && holdsPage(el)) return { frame: frameSlot(el) };
       if (el) noteStepTarget(el);
-      const risks = a.keys ? a.keys.map((k) => keyRisk(k, el ?? undefined, risk)) : [stepRisk('click', el ?? undefined, risk)];
+      // A synthetic click on an element presses what is under the point in it.
+      const all = el && a.px !== undefined ? [...new Set([el, pressedBy(el, a.px, a.py!)])] : [el];
+      const risks = all.flatMap((e) => (a.keys ? a.keys.map((k) => keyRisk(k, e, risk)) : [stepRisk('click', e, risk)]));
       const r = risks.find((x) => x.level === 'handoff') ?? risks.find((x) => x.level === 'approve') ?? risks[0];
       return { what: r.what ?? (el ? describe(el) : 'the page'), risk: r };
     },
-    slot: (a) => frameSlot(target(a.target) as HTMLIFrameElement),
+    /** Is this checkbox, radio or switch on? (A label answers for its control.) native: a real input. */
+    checked: (a) => {
+      const el = target(a.target), c = ((el as HTMLLabelElement).control ?? el) as HTMLInputElement;
+      const native = c.localName === 'input' && /^(checkbox|radio)$/.test(c.type);
+      return { native, on: native ? c.checked : c.getAttribute('aria-checked') === 'true' };
+    },
+    pressControl: (a) => { const el = target(a.target), c = ((el as HTMLLabelElement).control ?? el) as HTMLElement; mine(c); c.click(); return true; },
+    slot: (a) => frameSlot(target(a.target)),
     risk: (a) => prepare(a.target, a.kind, risk, true).then((p) => p.risk).catch(() => ({ level: 'none' })),
-    click: (a) => { const p = locate(a.target)!; synthClick(p ?? target(a.target), a.x, a.y, a.button, a.count, a.modifiers); return true; },
+    click: (a) => { const p = locate(a.target)!; synthClick(p ?? target(a.target), a.x, a.y, a.button, a.count, a.modifiers, mine); return true; },
     hover: (a) => { synthHover(target(a.target), a.x, a.y); return true; },
     type: async (a) => { const el = target(a.target); if (a.clear) synthClear(el); await synthType(el, a.value, a.delay, a.at); return true; },
     clear: (a) => { synthClear(target(a.target)); return true; },
@@ -76,7 +84,11 @@ function start() {
     focusEnd: (a) => { focusEnd(target(a.target)); return true; },
     focusStart: (a) => { focusStart(target(a.target)); return true; },
     focus: (a) => { (target(a.target) as HTMLElement).focus(); return true; },
-    key: (a) => { synthKey(a.target ? target(a.target) : null, a.keys); return true; },
+    key: (a) => {
+      const el = a.target ? target(a.target) : deepActive();
+      for (const k of (a.kinds ?? []) as KeyKind[]) refuse(keyRisk(k, el, risk));
+      synthKey(el ?? null, a.keys); return true;
+    },
     select: (a) => selectOption(target(a.target), Array.isArray(a.value) ? a.value : [a.value]),
     scroll: (a) => scroll(a.target && Object.keys(a.target).length ? target(a.target) : undefined, a.direction, a.amount, a.away),
     scrollPoint: (a) => scrollPoint(a.target && Object.keys(a.target).length ? target(a.target) : undefined),
@@ -124,7 +136,7 @@ function start() {
 
 /** Where a child frame's viewport sits inside this frame's viewport. */
 function frameOffset(src: string, index?: number) {
-  const frames = Array.from(document.querySelectorAll('iframe,frame')) as HTMLIFrameElement[];
+  const frames = Array.from(document.querySelectorAll('iframe,frame,object,embed')) as HTMLIFrameElement[];
   let f = frames.find((x) => x.src === src);
   if (!f && index !== undefined) f = frames[index];
   if (!f && frames.length === 1) f = frames[0];
@@ -133,7 +145,8 @@ function frameOffset(src: string, index?: number) {
 }
 
 /** An embedded page's place: its size, and how its viewport's pixels become this one's (null: turned or skewed, no saying). */
-function frameSlot(f: HTMLIFrameElement) {
+function frameSlot(el: Element) {
+  const f = el as HTMLIFrameElement;
   const r = f.getBoundingClientRect(), cs = getComputedStyle(f), px = parseFloat;
   let plain = true;
   for (let e: Element | null = f; e; e = e.parentElement ?? (e.getRootNode() as ShadowRoot).host ?? null) {
@@ -143,7 +156,7 @@ function frameSlot(f: HTMLIFrameElement) {
   }
   const sx = f.offsetWidth ? r.width / f.offsetWidth : 1, sy = f.offsetHeight ? r.height / f.offsetHeight : 1;
   return {
-    src: f.src, width: f.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight), height: f.clientHeight - px(cs.paddingTop) - px(cs.paddingBottom),
+    src: f.src || (f as any).data || '', width: f.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight), height: f.clientHeight - px(cs.paddingTop) - px(cs.paddingBottom),
     off: plain ? { x: r.left + (f.clientLeft + px(cs.paddingLeft)) * sx, y: r.top + (f.clientTop + px(cs.paddingTop)) * sy, sx, sy } : null,
   };
 }

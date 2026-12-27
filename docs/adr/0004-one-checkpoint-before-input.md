@@ -22,5 +22,9 @@ more.
 
 ## Consequences
 
-One more question to the page per click or key (a few ms). A frame that is
+One more question to the page per click or key (a few ms). In Firefox and Zen
+the press itself looks once more, in the same breath, at the element it lands
+on. One act at a time runs in a tab. While the address bar has the keyboard, a
+page still names its last field as focused, so real keys typed there can be
+refused on a login page: use `navigate` instead. A frame that is
 turned or skewed can't be pressed from outside; a ref from inside it works.

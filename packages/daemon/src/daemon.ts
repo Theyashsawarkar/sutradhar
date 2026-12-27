@@ -22,6 +22,8 @@ import { acquireLock, activatedFds, checkSocketPath, leftover, privateDir } from
 import { D, log, sweepTabs, TAB_IDLE_MS, type Conn } from './state.ts';
 import { t } from './trpc.ts';
 import { settleAll, settleFor } from './gates.ts';
+import { seenNow } from './names.ts';
+import { proceed } from './scope.ts';
 import { handback, pause, resume, stopAll, takeover, pausedMs } from './control.ts';
 import { focusWindow } from './osinput.ts';
 import { recorder, startRecording, stopRecording, workingTab } from './record.ts';
@@ -83,7 +85,7 @@ function browserLimit(path: string, input: any): number {
 /** One connection's end in the daemon: frames in, frames out. Agent sockets, browsers and MCP sessions all go through it. */
 function attach(send: (f: Frame) => void) {
   const conn: Conn = { id: ++connSeq };
-  const peer = createPeer<BrowserRouter>({ router: rootRouter, ctx: () => ({ conn }), send, idPrefix: 'd', limit: browserLimit, stoodStill: pausedMs,
+  const peer = createPeer<BrowserRouter>({ router: rootRouter, ctx: () => ({ conn }), send, idPrefix: 'd', limit: browserLimit, stoodStill: pausedMs, before: proceed,
     // A browser only ever hears its own tab numbers, and agents only ours.
     translate: {
       out: (_path, input) => toBrowser(conn.run!, input),
@@ -92,13 +94,15 @@ function attach(send: (f: Frame) => void) {
     } });
   clients.set(conn.id, { client: peer.client, cancelAll: peer.cancelAll });
   const gone = () => {
+    conn.closed = true;
     peer.close(conn.role === 'browser' ? 'the browser went away in the middle of this, so it may or may not have happened: look before you repeat it' : 'peer disconnected');
     clients.delete(conn.id);
     if (conn.role === 'browser' && conn.browserId) {
       const b = D.browsers.get(conn.browserId);
       if (b && b.client === peer.client) {
         D.browsers.delete(conn.browserId);
-        D.gone.set(conn.browserId, { run: b.run, profile: b.hello.profile, at: Date.now() });
+        seenNow(b.hello.profile);
+        D.gone.set(conn.browserId, { run: b.run, at: Date.now() });
         // A gate waiting in a browser that went away can't be answered there.
         for (const g of [...D.gates.values()]) if (g.browserId === conn.browserId) g.resolve('stopped');
         log({ browser: conn.browserId, event: 'disconnected' });
@@ -108,8 +112,8 @@ function attach(send: (f: Frame) => void) {
       const s = D.sessions.get(conn.sessionId);
       if (s && s.key) {
         // A CLI session waits for its next call; it ends after 30 idle minutes.
-        s.detachedAt = Date.now();
         s.links.delete(conn.id);
+        if (!s.links.size) s.detachedAt = Date.now();
         // Nobody is left to hear the answer (Ctrl+C on `sutradhar call`): what it was doing ends too.
         if (!s.links.size) { for (const ac of s.calls) ac.abort(); settleFor({ session: s.id }); }
       } else if (s) {

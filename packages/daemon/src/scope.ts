@@ -1,0 +1,25 @@
+// What an agent's call may still do. It ends with the call: when the user presses Stop, when it runs out of time, when
+// its caller is gone. Code that was waiting for something then goes on for nobody, so whatever leaves the daemon (a
+// request to a browser, the real mouse and keyboard) asks proceed() first, in the one place it goes out.
+
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { TRPCError } from '@trpc/server';
+import { D, type Conn } from './state.ts';
+
+interface Scope { conn: Conn; stops: number; signal?: AbortSignal }
+const scope = new AsyncLocalStorage<Scope | undefined>();
+
+/** Runs `fn` as part of a call that came in on `conn`. */
+export const within = <T>(conn: Conn, fn: () => T): T => scope.run({ conn, stops: D.stops }, fn);
+/** Runs `fn` as a part of the current call that `signal` ends. */
+export const until = <T>(signal: AbortSignal, fn: () => T): T => { const s = scope.getStore(); return s ? scope.run({ ...s, signal }, fn) : fn(); };
+/** Runs `fn` for the daemon itself: tidying up goes on after the call that caused it. */
+export const outside = <T>(fn: () => T): T => scope.run(undefined, fn);
+
+/** Throws when the call this runs for has ended. */
+export function proceed() {
+  const s = scope.getStore();
+  if (!s) return;
+  if (s.stops !== D.stops) throw new TRPCError({ code: 'CLIENT_CLOSED_REQUEST', message: 'stopped by the user' });
+  if (s.conn.closed || s.signal?.aborted) throw new TRPCError({ code: 'CLIENT_CLOSED_REQUEST', message: 'this call has ended' });
+}

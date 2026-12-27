@@ -56,9 +56,10 @@ export const MOD_BITS: Record<string, number> = { Alt: 1, Control: 2, Meta: 4, S
 
 /** "Control+Shift+t" → modifiers and the key. */
 export function parseChord(chord: string): { mods: string[]; key: string } {
-  const parts = chord.split('+').map((s) => s.trim());
+  if (!chord.trim()) return { mods: [], key: 'Space' };
+  const parts = chord.trim().split('+').map((s) => s.trim());
   // "Control++" means the plus key.
-  if (chord.endsWith('++')) { parts.splice(parts.length - 2, 2, '+'); }
+  if (chord.trim().endsWith('++')) { parts.splice(parts.length - 2, 2, '+'); }
   const key = parts.pop() || '+';
   const mods = parts.map((m) => {
     const a = aliases[m.toLowerCase()] ?? m;

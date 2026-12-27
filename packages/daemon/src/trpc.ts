@@ -1,4 +1,5 @@
 import { initTRPC, TRPCError } from '@trpc/server';
+import { within } from './scope.ts';
 import type { Conn } from './state.ts';
 
 export interface Ctx { conn: Conn }
@@ -23,5 +24,5 @@ export const browserProc = t.procedure.use(({ ctx, next, path }) => {
 export const agentProc = t.procedure.use(({ ctx, next }) => {
   if (ctx.conn.role === 'browser') throw new TRPCError({ code: 'FORBIDDEN', message: 'browsers may not call agent tools' });
   ctx.conn.role = 'agent';
-  return next();
+  return within(ctx.conn, () => next());
 });

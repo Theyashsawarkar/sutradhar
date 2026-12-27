@@ -5,6 +5,7 @@
 import type { Step, StepResult } from '../../../packages/protocol/src/schemas.ts';
 import type { KeyKind } from '../content/risk.ts';
 import * as cdp from './cdp.ts';
+import { parseChord } from './keys.ts';
 import { content, ext, frames, hub, isGecko, S, sleep, splitRef, waitLoad } from './state.ts';
 
 type Prepared = {
@@ -63,10 +64,10 @@ const unseen = () => new Error("can't see what is there in the embedded page, so
 // reach is judged, not what the step named. A step may name one thing and press another (a label, a covered button, a
 // frame, a field whose Enter submits the form), and the page may have changed since it was found.
 interface Judged { frameId: number; what: string; risk: Prepared['risk'] }
-type Reach = { point: { x: number; y: number } } | { frameId: number; target: any } | { focus: true };
+type Reach = { point: { x: number; y: number } } | { frameId: number; target: any; px?: number; py?: number } | { focus: true };
 
 async function judge(ctx: ActContext, at: Reach, keys?: KeyKind[], frameId = 0): Promise<Judged> {
-  const here = 'point' in at ? at.point : 'target' in at ? { target: at.target } : {};
+  const here = 'point' in at ? at.point : 'target' in at ? { target: at.target, px: at.px, py: at.py } : {};
   if ('target' in at) frameId = at.frameId;
   const r = await content<{ frame?: Slot; what: string; risk: Judged['risk'] }>(ctx.tabId, frameId, 'judge', { ...here, keys });
   if (!r.frame) return { frameId, what: r.what, risk: r.risk };
@@ -86,11 +87,11 @@ function free(ctx: ActContext) {
   if (S.overlays.get(ctx.tabId)?.mode === 'waiting') throw new Error('sutradhar is waiting for the user in this tab; wait for their answer');
 }
 
-async function checkpoint(ctx: ActContext, at: Reach, keys?: KeyKind[]) {
+async function checkpoint(ctx: ActContext, at: Reach, keys?: KeyKind[]): Promise<Judged> {
   for (let i = 0; i < 3; i++) {
     const j = await judge(ctx, at, keys);
     const name = j.risk.what ?? j.what;
-    if (j.risk.level === 'none' || (j.risk.level === 'approve' && ctx.yes === name)) { free(ctx); return; }
+    if (j.risk.level === 'none' || (j.risk.level === 'approve' && ctx.yes === name)) { free(ctx); return j; }
     const stop = await gate(ctx, ctx.step!, { frameId: j.frameId, target: {}, p: j as unknown as Prepared, gx: NaN, gy: NaN });
     if (stop) throw new Held(stop);
     // Said yes to: look again, minutes may have passed.
@@ -98,13 +99,18 @@ async function checkpoint(ctx: ActContext, at: Reach, keys?: KeyKind[]) {
   throw new Error('the page keeps changing what is there; take a new snapshot');
 }
 
-/** Keys that move around or do nothing by themselves. */
+/** Keys that move around or do nothing by themselves, and those that only edit text. */
 const HARMLESS_KEY = /^(esc|escape|tab|arrow\w+|up|down|left|right|home|end|page_?up|page_?down|f\d+|shift|control|ctrl|alt|meta)$/i;
-function keyKind(chord: string): KeyKind | undefined {
-  const key = chord === '+' ? '+' : chord.split('+').at(-1)!;
-  return HARMLESS_KEY.test(key) ? undefined : /^(enter|return|numpadenter|kp_enter)$/i.test(key) ? 'enter' : /^(space| |)$/i.test(key) ? 'space' : 'text';
+const EDITING_KEY = /^(backspace|delete|del|insert|.)$/iu;
+/** What a key may do where it lands. A name nobody here knows may be any of them. (Spaces around it are ignored when it's pressed.) */
+function keyKinds(chord: string): KeyKind[] {
+  const c = chord.trim(), key = !c ? ' ' : c.endsWith('+') ? '+' : c.split('+').at(-1)!.trim();
+  if (HARMLESS_KEY.test(key)) return [];
+  if (/^(enter|return)$/i.test(key)) return ['enter'];
+  if (/^(space| )$/i.test(key)) return ['space'];
+  return EDITING_KEY.test(key) ? ['text'] : ['text', 'space', 'enter'];
 }
-const textKinds = (text: string): KeyKind[] => (/[\n\r]/.test(text) ? ['text', 'enter'] : ['text']);
+const textKinds = (text: string): KeyKind[] => ['text', ...(text.includes(' ') ? ['space' as const] : []), ...(/[\n\r]/.test(text) ? ['enter' as const] : [])];
 
 /** The same checkpoint for the real mouse and keyboard (the os_input tool). null: go ahead. */
 export async function clearInput(ctx: ActContext, a: { action: string; x?: number; y?: number; keys?: string; text?: string }): Promise<string | null> {
@@ -112,7 +118,7 @@ export async function clearInput(ctx: ActContext, a: { action: string; x?: numbe
   try {
     if (a.x !== undefined && a.y !== undefined) await checkpoint(ctx, { point: { x: a.x, y: a.y } });
     else if (a.action === 'type') await checkpoint(ctx, { focus: true }, textKinds(a.text ?? ''));
-    else if (a.action === 'key' && keyKind(a.keys ?? '')) await checkpoint(ctx, { focus: true }, [keyKind(a.keys!)!]);
+    else if (a.action === 'key' && keyKinds(a.keys ?? '').length) await checkpoint(ctx, { focus: true }, keyKinds(a.keys!));
     else free(ctx);
     return null;
   } catch (e) {
@@ -128,11 +134,12 @@ async function intoFrame(ctx: ActContext, parent: number, slot: Slot, at: { x: n
   const target = inside(at, slot.off);
   for (const f of await framesAt(ctx.tabId, parent, slot)) {
     const p = await content<Prepared>(ctx.tabId, f.frameId, 'prepare', { target, kind, force });
-    if (!/^i?frame$/.test(p.tag)) return { frameId: f.frameId, target, p };
+    if (!HOLDS_PAGE.test(p.tag)) return { frameId: f.frameId, target, p };
     return intoFrame(ctx, f.frameId, await content<Slot>(ctx.tabId, f.frameId, 'slot', { target }), target, kind, force);
   }
   throw unseen();
 }
+const HOLDS_PAGE = /^(i?frame|object|embed)$/;
 /** Steps that press nothing. */
 const PASSIVE = /^(scroll|wait|hover|move|focus)$/;
 
@@ -148,7 +155,7 @@ async function locate(ctx: ActContext, target: any, kind: string, force?: boolea
       const p = await content<Prepared>(ctx.tabId, frameId, 'prepare', { target: t, kind, force });
       const o = (await frameOrigin(ctx.tabId, frameId)) ?? { x: NaN, y: NaN, sx: 1, sy: 1 };
       const gx = p.x * o.sx + o.x, gy = p.y * o.sy + o.y;
-      if (/^i?frame$/.test(p.tag) && !PASSIVE.test(kind)) {
+      if (HOLDS_PAGE.test(p.tag) && !PASSIVE.test(kind)) {
         // Pressing an embedded page presses what is under that point in it.
         return { ...(await intoFrame(ctx, frameId, await content<Slot>(ctx.tabId, frameId, 'slot', { target: t }), { x: p.x, y: p.y }, kind, force)), gx, gy };
       }
@@ -237,14 +244,19 @@ async function clickAt(ctx: ActContext, loc: Located, step: { button?: 'left' | 
   const button = step.button ?? 'left', count = step.count ?? 1, mods = step.modifiers ?? [];
   await point(ctx, loc, true, `${count === 2 ? 'Double-clicking' : button === 'right' ? 'Right-clicking' : 'Clicking'} ${short(loc.p.what)}`);
   const there = { point: { x: loc.gx, y: loc.gy } };
-  if (!isGecko && !Number.isNaN(loc.gx)) { await checkpoint(ctx, there); await cdp.click(ctx.tabId, loc.gx, loc.gy, button, count, mods); return ''; }
-  await checkpoint(ctx, { frameId: loc.frameId, target: loc.target });
+  if (!isGecko && !Number.isNaN(loc.gx)) {
+    // Each press by itself: the first of a double click may put something else there.
+    for (let i = 1; i <= count; i++) { await checkpoint(ctx, there); await cdp.click(ctx.tabId, loc.gx, loc.gy, button, i, mods); }
+    return '';
+  }
+  await checkpoint(ctx, { frameId: loc.frameId, target: loc.target, px: loc.p.x, py: loc.p.y });
+  const realClick = async () => { for (let i = 0; i < count; i++) { await checkpoint(ctx, there); await osInput(ctx, { action: 'click', x: loc.gx, y: loc.gy, button, count: 1, modifiers: mods }); } };
   // Firefox's popup blocker drops synthetic clicks on new-tab links: open it as the click would.
   if (isGecko && loc.p.href && button === 'left' && (loc.p.newTab || mods.includes('Control')) && !step.trusted) {
     await ext.tabs.create({ url: loc.p.href, openerTabId: ctx.tabId, active: false });
     return ' (opened in a new tab)';
   }
-  if (isGecko && step.trusted && (await canUseRealInput(ctx))) { await checkpoint(ctx, there); await osInput(ctx, { action: 'click', x: loc.gx, y: loc.gy, button, count, modifiers: mods }); return ' (real mouse)'; }
+  if (isGecko && step.trusted && (await canUseRealInput(ctx))) { await realClick(); return ' (real mouse)'; }
   const before = await content<number>(ctx.tabId, 0, 'changes');
   const url = (await ext.tabs.get(ctx.tabId)).url;
   await content(ctx.tabId, loc.frameId, 'click', { target: loc.target, x: loc.p.x, y: loc.p.y, button, count, modifiers: mods }, step.once);
@@ -253,8 +265,7 @@ async function clickAt(ctx: ActContext, loc: Located, step: { button?: 'left' | 
     const after = await content<number>(ctx.tabId, 0, 'changes').catch(() => before + 1);
     const tab = await ext.tabs.get(ctx.tabId);
     if (after === before && tab.url === url && tab.status === 'complete') {
-      await checkpoint(ctx, there);
-      await osInput(ctx, { action: 'click', x: loc.gx, y: loc.gy, button, count, modifiers: mods });
+      await realClick();
       return ' (the page ignored a synthetic click; repeated with the real mouse)';
     }
   }
@@ -269,7 +280,7 @@ async function typeInto(ctx: ActContext, loc: Located, value: string, clear?: bo
     // The keyboard goes to what has the focus, also when the field named couldn't take it.
     await checkpoint(ctx, { focus: true }, textKinds(value));
     if (clear) await cdp.press(ctx.tabId, 'Backspace');
-    await cdp.type(ctx.tabId, value, delay);
+    await cdp.type(ctx.tabId, value, delay, async () => { await checkpoint(ctx, { focus: true }, textKinds(value)); });
     return;
   }
   if (trusted && (await canUseRealInput(ctx))) {
@@ -287,12 +298,13 @@ async function typeInto(ctx: ActContext, loc: Located, value: string, clear?: bo
 async function pressKeys(ctx: ActContext, keys: string, loc?: Located, trusted?: boolean) {
   if (loc) await content(ctx.tabId, loc.frameId, 'focus', { target: loc.target });
   await content(ctx.tabId, 0, 'keys', { keys, label: `Pressing ${keys}` }).catch(() => {});
-  const kind = keyKind(keys);
-  const pass = (at: Reach) => (kind ? checkpoint(ctx, at, [kind]) : free(ctx));
+  const kinds = keyKinds(keys);
+  const pass = async (at: Reach) => (kinds.length ? checkpoint(ctx, at, kinds) : (free(ctx), undefined));
   if (!isGecko) { await pass({ focus: true }); await cdp.press(ctx.tabId, keys); return; }
   if (trusted && (await canUseRealInput(ctx))) { await pass({ focus: true }); await osInput(ctx, { action: 'key', keys }); return; }
-  await pass(loc ? { frameId: loc.frameId, target: loc.target } : { focus: true });
-  await content(ctx.tabId, loc?.frameId ?? 0, 'key', { target: loc?.target, keys });
+  const seen = await pass(loc ? { frameId: loc.frameId, target: loc.target } : { focus: true });
+  const { mods, key } = parseChord(keys.trim() || 'Space');   // read as it was judged: without the spaces around it
+  await content(ctx.tabId, loc?.frameId ?? seen?.frameId ?? 0, 'key', { target: loc?.target, keys: [...mods, key].join('+'), kinds });
 }
 
 async function readFiles(paths: string[]) {
@@ -421,9 +433,9 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
       if (!loc.p.editable && loc.p.tag !== 'select') {
         // Typing into a non-field: click it first (search boxes behind a button), then type where focus lands.
         await clickAt(ctx, loc, {});
-        await checkpoint(ctx, { focus: true }, textKinds(step.value));
-        if (!isGecko) await cdp.type(ctx.tabId, step.value);
-        else await content(ctx.tabId, loc.frameId, 'type', { target: { selector: ':focus' }, value: step.value });
+        const at = await checkpoint(ctx, { focus: true }, textKinds(step.value));
+        if (!isGecko) await cdp.type(ctx.tabId, step.value, 0, async () => { await checkpoint(ctx, { focus: true }, textKinds(step.value)); });
+        else await content(ctx.tabId, at.frameId, 'type', { target: { focused: true }, value: step.value });
       } else await typeInto(ctx, loc, step.value, step.clear, step.trusted, step.at);
       if (step.submit) { await pressKeys(ctx, 'Enter', loc, step.trusted); await settle(ctx); }
       return ok(`typed ${step.value.length} characters into ${what}${step.submit ? ' and pressed Enter' : ''}`);
@@ -461,6 +473,10 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
       const want = step.checked ?? true;
       if (loc.p.checked === want) return ok(`${what} was already ${want ? 'checked' : 'unchecked'}`);
       await clickAt(ctx, loc, step);
+      const now = () => content<{ native: boolean; on: boolean }>(ctx.tabId, loc.frameId, 'checked', { target: loc.target }).catch(() => null);
+      let is = await now();
+      if (is?.native && is.on !== want) { await checkpoint(ctx, { frameId: loc.frameId, target: loc.target }); await content(ctx.tabId, loc.frameId, 'pressControl', { target: loc.target }); is = await now(); }
+      if (is?.native && is.on !== want) throw new Error(`${what} was clicked, but it is still ${is.on ? 'checked' : 'unchecked'}`);
       return ok(`${want ? 'checked' : 'unchecked'} ${what}`);
     }
     case 'upload': {

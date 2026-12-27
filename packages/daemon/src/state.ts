@@ -86,16 +86,20 @@ export interface Conn {
   run?: string;
   /** The agent's working directory (pranali's hello, or the CLI's session_start). */
   cwd?: string;
+  /** The other end is gone. */
+  closed?: boolean;
 }
 
 export const D = {
   browsers: new Map<string, BrowserConn>(),
   sessions: new Map<string, Session>(),
   gates: new Map<string, Gate>(),
-  /** Browsers that went away: which run and profile it was, and when. */
-  gone: new Map<string, { run: string; profile?: string; at: number }>(),
+  /** Browsers that went away: which run it was, and when. */
+  gone: new Map<string, { run: string; at: number }>(),
   /** When the user last pressed Stop (0: resumed since). */
   stoppedAt: 0,
+  /** How often they did: a call begun before a Stop never goes on after it, also when they resume. */
+  stops: 0,
   seq: 0,
   started: Date.now(),
   /** In every session's id, so an id is never used by two agents, also across restarts (the extension remembers a tab's owner by it). */

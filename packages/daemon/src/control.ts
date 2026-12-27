@@ -7,7 +7,7 @@ import { D, log } from './state.ts';
 
 export async function stopAll(from: string) {
   let calls = 0;
-  D.stoppedAt = Date.now();
+  D.stoppedAt = Date.now(); D.stops++;
   for (const s of D.sessions.values()) {
     s.stopped = true;
     for (const ac of s.calls) { ac.abort(); calls++; }

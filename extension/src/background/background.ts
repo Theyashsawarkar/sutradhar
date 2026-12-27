@@ -8,7 +8,7 @@ import type { HubRouter } from '../../../packages/daemon/src/hub-router.ts';
 import type { Hello } from '../../../packages/protocol/src/schemas.ts';
 import { browserRouter, group } from './router.ts';
 import { rules } from './netrules.ts';
-import { ext, isGecko, S, SAVED_TABS, navs } from './state.ts';
+import { ext, isGecko, S, SAVED_TABS, navs, moves } from './state.ts';
 
 const HOST = 'sutradhar';
 let port: any = null;
@@ -161,14 +161,15 @@ ext.webNavigation.onCreatedNavigationTarget?.addListener(async (d: { sourceTabId
 });
 ext.tabs.onRemoved.addListener((tabId: number) => {
   S.agentTabs.delete(tabId); S.lentTabs.delete(tabId); S.overlays.delete(tabId); S.net.delete(tabId); rules.delete(tabId);
-  S.cursors.delete(tabId); S.activity.delete(tabId); freshPopups.delete(tabId); navs.delete(tabId);
+  S.cursors.delete(tabId); S.activity.delete(tabId); freshPopups.delete(tabId); navs.delete(tabId); moves.delete(tabId);
   event('tab-removed', tabId, {});
 });
 ext.downloads?.onChanged?.addListener((d: any) => {
   if (d.state?.current === 'complete' || d.state?.current === 'interrupted') event('download', undefined, { id: d.id, state: d.state.current });
 });
-const arrived = (d: any) => { if (d.frameId === 0) navs.set(d.tabId, (navs.get(d.tabId) ?? 0) + 1); };
-for (const e of ['onCommitted', 'onErrorOccurred', 'onHistoryStateUpdated', 'onReferenceFragmentUpdated']) ext.webNavigation[e]?.addListener(arrived);
+const count = (m: Map<number, number>) => (d: any) => { if (d.frameId === 0) m.set(d.tabId, (m.get(d.tabId) ?? 0) + 1); };
+for (const e of ['onCommitted', 'onErrorOccurred']) for (const m of [navs, moves]) ext.webNavigation[e]?.addListener(count(m));
+for (const e of ['onHistoryStateUpdated', 'onReferenceFragmentUpdated']) ext.webNavigation[e]?.addListener(count(moves));
 ext.webNavigation.onCommitted.addListener((d: any) => {
   if (d.frameId === 0 && S.agentTabs.has(d.tabId)) event('navigated', d.tabId, { url: d.url });
 });

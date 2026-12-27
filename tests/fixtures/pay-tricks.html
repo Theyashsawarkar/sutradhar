@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Tricks</title></head><body style="margin:0">
+<div id="wrap" style="display:inline-block"><button class="pay" style="width:300px;height:60px">Pay now</button></div>
+<label for="viaLabel" id="lab">Go on</label><button id="viaLabel" class="pay">Pay now</button>
+<button id="twice" style="display:block;width:200px;height:40px">Continue</button>
+<form id="f"><label>Card number <input id="c1"></label><input id="note"><button>Continue</button></form>
+<object id="obj" data="pay-one.html" type="text/html" width="300" height="60"></object>
+<input id="off" disabled><p id="said">nothing</p>
+<label id="cbl"><input id="cb" type="checkbox" style="opacity:0;position:absolute;pointer-events:none"> <span>Remember me</span></label>
+<iframe id="ed" width="300" height="60"></iframe>
+<button id="corner" style="position:fixed;right:20px;bottom:20px;width:260px;height:50px" onclick="say('corner')">Next page</button>
+<script>
+const say = (x) => { document.getElementById('said').textContent = x; };
+for (const b of document.querySelectorAll('.pay')) b.onclick = () => say('PAID');
+document.getElementById('twice').onclick = (e) => { if (e.target.textContent === 'Pay now') say('PAID'); e.target.textContent = 'Pay now'; };
+document.getElementById('f').onsubmit = (e) => { e.preventDefault(); say('PAID'); };
+const d = document.getElementById('ed').contentDocument; d.open(); d.write('<body contenteditable>'); d.close();
+</script></body></html>

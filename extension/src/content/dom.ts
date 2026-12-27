@@ -52,6 +52,17 @@ export function renderedChildren(node: Element | ShadowRoot | Document): Node[] 
 /** sutradhar's own card and pointer: never an agent's to find or press. */
 export const ours = (el: Element) => el.localName === 'sutradhar-overlay' || el.localName === 'sutradhar-pointer';
 
+/** What has the focus in this page, however deep in shadow roots; an editable body counts, an ordinary one doesn't. */
+export function deepActive(): Element | undefined {
+  let el = document.activeElement;
+  for (let inner; el && (inner = (shadowOf(el) as any)?.activeElement); ) el = inner;
+  if (el === document.body && !(el as HTMLElement).isContentEditable && document.designMode !== 'on') return undefined;
+  return el ?? undefined;
+}
+
+/** Elements that hold another page. */
+export const holdsPage = (el: Element) => /^(i?frame|object|embed)$/.test(el.localName);
+
 /** Every element, including those inside open and closed shadow roots. */
 export function* allElements(root: Document | ShadowRoot | Element): Generator<Element> {
   for (const el of Array.from(root.querySelectorAll('*'))) {

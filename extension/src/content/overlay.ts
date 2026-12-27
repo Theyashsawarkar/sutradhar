@@ -295,6 +295,15 @@ function placeBox() {
   if (target) schedule();
 }
 
+/** The pill (never the card) steps aside when an agent's step needs the spot it's on; it goes back with the next page. */
+export function makeWay(x: number, y: number) {
+  const pill = root?.querySelector<HTMLElement>('.pill');
+  if (!pill) return;
+  const r = pill.getBoundingClientRect();
+  if (x < r.left - 4 || x > r.right + 4 || y < r.top - 4 || y > r.bottom + 4) return;
+  Object.assign(pill.style, y > innerHeight / 2 ? { top: '16px', bottom: 'auto' } : { top: 'auto', bottom: '16px' });
+}
+
 // Real pointer drags only; presses on its buttons stay clicks.
 function draggable(box: HTMLElement) {
   box.addEventListener('pointerdown', (e) => {

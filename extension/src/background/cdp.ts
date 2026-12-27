@@ -100,7 +100,8 @@ export async function mouseMove(tabId: number, x: number, y: number, mods: strin
   await drawing(tabId, () => send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers: modBits(mods) }));
 }
 
-export async function click(tabId: number, x: number, y: number, button: 'left' | 'right' | 'middle' = 'left', count = 1, mods: string[] = []) {
+/** One click; `nth`: which one of a double or triple click it is. */
+export async function click(tabId: number, x: number, y: number, button: 'left' | 'right' | 'middle' = 'left', nth = 1, mods: string[] = []) {
   const modifiers = modBits(mods);
   // Chrome answers a move at the next frame, and a background tab draws one a second. Not waited for: it
   // still arrives before the press, which goes out at once and takes it along. Attached first, so the two
@@ -108,10 +109,8 @@ export async function click(tabId: number, x: number, y: number, button: 'left' 
   await attach(tabId);
   const moved = send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
   moved.catch(() => {});
-  for (let i = 1; i <= count; i++) {
-    await send(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: BUTTON[button], clickCount: i, modifiers, buttons: 1 });
-    await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: BUTTON[button], clickCount: i, modifiers });
-  }
+  await send(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: BUTTON[button], clickCount: nth, modifiers, buttons: 1 });
+  await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: BUTTON[button], clickCount: nth, modifiers });
 }
 
 export async function drag(tabId: number, fx: number, fy: number, tx: number, ty: number) {
@@ -143,14 +142,18 @@ export async function press(tabId: number, chord: string) {
   for (const m of mods.reverse()) { const d = keyDef(m); await send(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key: d.key, code: d.code, windowsVirtualKeyCode: d.keyCode }); }
 }
 
-export async function type(tabId: number, text: string, delay = 0) {
+/** `again`: asked now and then while typing, and before each Enter: the focus may move meanwhile. */
+export async function type(tabId: number, text: string, delay = 0, again: () => Promise<void> = async () => {}) {
   if (text.length > 300 && !delay) { await send(tabId, 'Input.insertText', { text }); return; }
   // In order, but without waiting for each answer (580 of them for 290 characters); a newline waits for what's before it.
   await attach(tabId);
   let sent: Promise<unknown>[] = [];
   const key = (method: string, params: object) => { const p = send(tabId, method, params); p.catch(() => {}); sent.push(p); };
   const landed = async () => { const all = sent; sent = []; await Promise.all(all); };
+  let n = 0;
   for (const ch of text) {
+    if (n && (ch === '\n' || (delay && ch === ' ') || n % (delay ? 12 : 100) === 0)) { await landed(); await again(); }
+    n++;
     if (ch === '\n') { await landed(); await press(tabId, 'Enter'); continue; }
     let def: { key: string; code: string; keyCode: number } | undefined;
     try { def = keyDef(ch); } catch { def = undefined; }

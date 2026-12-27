@@ -6,6 +6,7 @@
 import { execFile } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { promisify } from 'node:util';
+import { proceed } from './scope.ts';
 import { withPointer, type Layout, type VirtualPointer } from './wayland.ts';
 
 const run = promisify(execFile);
@@ -77,8 +78,12 @@ export async function browserDialogFocused(kind: string): Promise<Node | null> {
   const app = `${f.app_id ?? ''} ${f.window_properties?.class ?? ''}`;
   const engine = APP_IDS[kind] ?? /./;
   const isPortal = /portal|zenity|kdialog|gtk-file|file-chooser/i.test(app);
-  const ownTitle = engine.test(f.name ?? '') && !engine.test(app);
-  return isPortal || ownTitle ? f : null;
+  // Or a window of the browser's own process that isn't one of its pages. (A title proves nothing: an editor may show "firefox-notes".)
+  const pids = new Set<number>();
+  const own = (n: Node) => { if (n.pid && engine.test(`${n.app_id ?? ''} ${n.window_properties?.class ?? ''}`)) pids.add(n.pid); for (const c of [...(n.nodes ?? []), ...(n.floating_nodes ?? [])]) own(c); };
+  own(tree);
+  const ownDialog = !!f.pid && pids.has(f.pid) && !engine.test(app);
+  return isPortal || ownDialog ? f : null;
 }
 
 export async function isFocused(w: Node): Promise<boolean> {
@@ -154,10 +159,12 @@ async function pointerDo(fn: (p: VirtualPointer) => Promise<void>, fallback: () 
 }
 
 export async function pointer(at: { x: number; y: number }) {
+  proceed();
   await pointerDo((p) => p.move(at.x, at.y), () => sway('seat', '-', 'cursor', 'set', String(at.x), String(at.y)).then(() => {}));
 }
 
 export async function click(at: { x: number; y: number }, button = 'left', count = 1) {
+  proceed();
   await pointerDo(async (p) => { await p.move(at.x, at.y); await new Promise((r) => setTimeout(r, 60)); await p.click(button, count); }, async () => {
     await sway('seat', '-', 'cursor', 'set', String(at.x), String(at.y));
     for (let i = 0; i < count; i++) {
@@ -168,6 +175,7 @@ export async function click(at: { x: number; y: number }, button = 'left', count
 }
 
 export async function drag(a: { x: number; y: number }, b: { x: number; y: number }) {
+  proceed();
   await pointerDo(async (p) => {
     await p.move(a.x, a.y);
     await p.button('left', true);
@@ -185,6 +193,7 @@ export async function drag(a: { x: number; y: number }, b: { x: number; y: numbe
 }
 
 export async function wheel(at: { x: number; y: number }, direction: 'up' | 'down', notches = 3) {
+  proceed();
   await pointerDo(async (p) => { await p.move(at.x, at.y); await p.wheel(direction, notches); }, async () => {
     await sway('seat', '-', 'cursor', 'set', String(at.x), String(at.y));
     for (let i = 0; i < notches; i++) {
@@ -217,5 +226,5 @@ export function chordArgs(chord: string): string[] {
 
 const offGuard = () => { if (process.env.SUTRADHAR_NO_OS_INPUT) throw new Error('OS input is off (SUTRADHAR_NO_OS_INPUT)'); };
 // A fresh virtual keyboard drops its first key until the compositor has its keymap: wait a moment first.
-export async function keys(chord: string) { offGuard(); await run('wtype', ['-s', '120', ...chordArgs(chord)]); }
-export async function typeText(text: string) { offGuard(); await run('wtype', ['-s', '120', '-d', '4', '--', text]); }
+export async function keys(chord: string) { offGuard(); proceed(); await run('wtype', ['-s', '120', ...chordArgs(chord)]); }
+export async function typeText(text: string) { offGuard(); proceed(); await run('wtype', ['-s', '120', '-d', '4', '--', text]); }

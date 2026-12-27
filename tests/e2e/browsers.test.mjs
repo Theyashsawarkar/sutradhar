@@ -20,7 +20,7 @@ const wire = (sock, peer) => { sock.setEncoding('utf8'); sock.on('data', createL
 async function browser(sb, { kind = 'zen', pid = 100, start = '1', tabs = [[12, 'https://mail.example/']], firstTab = 13, state, profile = `${kind}-p`, extension = '0.1.15' } = {}) {
   const st = state ?? { tabs: new Map(tabs.map(([id, url]) => [id, { url }])), next: firstTab, acts: [], steps: [], hang: false };
   const t = initTRPC.create(), p = t.procedure, any = z.any();
-  const info = (id) => { const x = st.tabs.get(id); if (!x) throw new Error(`No tab with id: ${id}`); return { id, windowId: 1, title: x.url, url: x.url, active: false, status: 'complete', agent: x.agent }; };
+  const info = (id) => { const x = st.tabs.get(id); if (!x) throw new Error(`No tab with id: ${id}`); return { id, windowId: 1, title: x.url, url: x.url, active: st.front === id, status: 'complete', agent: x.agent }; };
   const router = t.router({
     tabs: t.router({
       list: p.query(() => [...st.tabs.keys()].map(info)),
@@ -36,6 +36,8 @@ async function browser(sb, { kind = 'zen', pid = 100, start = '1', tabs = [[12, 
       act: p.input(any).mutation(async ({ input, signal }) => { st.acts.push(input.tab); st.steps.push(...input.steps); while (st.hang === true && !signal?.aborted && !st.gone) await sleep(20); if (signal?.aborted) st.cancelled = true; return { results: input.steps.map((s) => ({ do: s.do, ok: true })), url: info(input.tab).url, title: 't', status: 'complete', dialogs: [] }; }),
       dialogs: p.input(any).query(() => []),
       eval: p.input(any).mutation(async () => { while (st.hang && !st.gone) await sleep(20); return { value: 1 }; }),
+      geometry: p.input(any).query(async () => { while (st.hang && !st.gone) await sleep(20); return { innerWidth: 800, innerHeight: 600, outerWidth: 800, outerHeight: 600, dpr: 1, screenX: 0, screenY: 0, tabTitle: 't', title: 't', active: true, windowFocused: true }; }),
+      clearInput: p.input(any).mutation(() => null),
       console: p.input(any).query(async () => { while (st.hang && !st.gone) await sleep(20); return []; }),
       snapshot: p.input(any).query(async () => { while (st.hang && !st.gone) await sleep(20); return { text: '' }; }),
       find: p.input(any).query(() => [{ ref: 'e7', what: 'button' }]),
@@ -66,8 +68,8 @@ async function admin(sb) {
   const peer = createPeer({ send: (f) => sock.write(JSON.stringify(f) + '\n'), idPrefix: 'm', pathPrefix: 'admin.' });
   wire(sock, peer); return peer.client;
 }
-async function setup(t, env = {}) {
-  const sb = sandbox(); Object.assign(sb.env, { SUTRADHAR_BROWSER: 'zen', SUTRADHAR_BACK_MS: '1500', SUTRADHAR_BAR_FILE: `${sb.dir}/bar.json`, ...env }); delete sb.env.XDG_RUNTIME_DIR;
+async function setup(t, env = {}, prepare) {
+  const sb = sandbox(); Object.assign(sb.env, { SUTRADHAR_BROWSER: 'zen', SUTRADHAR_BACK_MS: '1500', SUTRADHAR_BAR_FILE: `${sb.dir}/bar.json`, ...env }); delete sb.env.XDG_RUNTIME_DIR; prepare?.(sb);
   let d = startDaemon(sb); const up = () => until(() => open(sb).then((s) => { s.destroy(); return true; }, () => false), 8000, 'daemon');
   await up();
   t.after(() => { d.proc.kill('SIGKILL'); sb.cleanup(); });
@@ -329,4 +331,30 @@ test('names stay with their profiles over a daemon restart, whichever connects f
   // a reinstalled extension is a new profile that never was open beside the old one: still home
   const { sb: sb2, restart: again } = await setup(t); const one = await browser(sb2, { profile: 'old' }); await one.quit(); await again();
   const two = await browser(sb2, { profile: 'new' }); await (await agent(sb2)).open('https://a.example/'); assert.equal(two.st.tabs.size, 2);
+});
+
+/** A sway with one browser window in front, and a keyboard that writes down what it is asked to type. */
+function fakeDesktop(sb) {
+  const bin = `${sb.dir}/bin`; mkdirSync(bin, { recursive: true });
+  const win = { id: 2, app_id: 'zen', name: 't', focused: true, visible: true, rect: { x: 0, y: 0, width: 800, height: 600 }, window_rect: { x: 0, y: 0, width: 800, height: 600 }, nodes: [], floating_nodes: [] };
+  writeFileSync(`${sb.dir}/tree`, JSON.stringify({ id: 1, focused: false, rect: win.rect, window_rect: win.rect, nodes: [win], floating_nodes: [] }));
+  writeFileSync(`${bin}/swaymsg`, `#!/bin/sh\ncase "$*" in *get_tree*) cat "${sb.dir}/tree";; *) echo '[]';; esac\n`, { mode: 0o755 });
+  writeFileSync(`${bin}/wtype`, `#!/bin/sh\necho "$*" >> "${sb.dir}/typed"\n`, { mode: 0o755 });
+  Object.assign(sb.env, { PATH: `${bin}:${sb.env.PATH}`, SWAYSOCK: `${sb.dir}/none` }); delete sb.env.SUTRADHAR_NO_OS_INPUT;
+  return () => { try { return readFileSync(`${sb.dir}/typed`, 'utf8'); } catch { return ''; } };
+}
+
+test('the real keyboard stays still after Stop, after its time, and for a caller that is gone', async (t) => {
+  let typed; const { sb } = await setup(t, { SUTRADHAR_CALL_LIMIT_MS: '700' }, (x) => { typed = fakeDesktop(x); });
+  const zen = await browser(sb), a = await agent(sb), tab = await a.open('https://a.example/'), m = await admin(sb);
+  zen.st.front = 13;
+  const type = (x = a) => x.c.os_input.mutate({ tab, why: 'test', steps: [{ do: 'key', keys: 'Return' }] }).then(() => 'ok', (e) => e.message);
+  assert.equal(await type(), 'ok'); assert.match(typed(), /Return/); const once = typed();
+  zen.st.hang = true; const stopped = type(); await sleep(200); await m.stop.mutate({}); zen.st.hang = false;
+  assert.match(await stopped, /stopped by the user/); await sleep(400); assert.equal(typed(), once);
+  await m.resume.mutate(); zen.st.hang = true;
+  assert.match(await type(), /no answer after/); zen.st.hang = false; await sleep(400); assert.equal(typed(), once);
+  const k = await agent(sb, 'cli', 'k'); const mine = await k.open('https://b.example/'); await zen.quit();
+  void k.click(mine).catch(() => {}); await sleep(200); k.quit(); await sleep(100);
+  const acts = zen.st.acts.length; await browser(sb, { state: zen.st }); await sleep(500); assert.equal(zen.st.acts.length, acts);
 });

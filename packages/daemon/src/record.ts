@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { notify } from './notify.ts';
 import { paths } from './paths.ts';
+import { outside } from './scope.ts';
 import { D, log, type BrowserConn } from './state.ts';
 
 const run = promisify(execFile);
@@ -30,9 +31,10 @@ export function startRecording(b: BrowserConn, tab: number, format: 'gif' | 'web
   const rec: Recording = {
     browserId: b.id, tab, dir, frames: 0, format, started: Date.now(),
     // Two frames a second; a frame after every step too (agent-router).
-    timer: setInterval(() => {
+    // It goes on after the call that started it.
+    timer: outside(() => setInterval(() => {
       b.client.page.screenshot.query({ tab, format: 'jpeg', quality: 75, maxWidth: 1280 }).then((i) => frame(tab, i.data)).catch(() => {});
-    }, 500),
+    }, 500)),
   };
   recorder.current = rec;
   log({ event: 'record-start', tab, format });

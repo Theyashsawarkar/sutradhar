@@ -13,6 +13,7 @@ import * as os from './osinput.ts';
 import { D, log, readLog, sweepTabs } from './state.ts';
 import { browserProc, t } from './trpc.ts';
 import { nameFor } from './names.ts';
+import { within } from './scope.ts';
 import { dropRun, forgetTab, runOfTab } from './tabs.ts';
 import { stopHolds, handback, pause, resume, stopAll, takeover } from './control.ts';
 import { recorder, startRecording, stopRecording, workingTab } from './record.ts';
@@ -166,7 +167,7 @@ export const hubRouter = t.router({
   })).mutation(async ({ input, ctx }) => {
     if (!loadConfig().os_input.enabled) throw new TRPCError({ code: 'FORBIDDEN', message: 'OS input is turned off in config.toml' });
     const b = D.browsers.get(ctx.conn.browserId!)!;
-    return osAct(b.id, input.tab, { ...input, noFocus: true });
+    return within(ctx.conn, () => osAct(b.id, input.tab, { ...input, noFocus: true }));
   }),
 });
 
@@ -192,8 +193,8 @@ export async function osAct(browserId: string, tab: number, a: { /** From the os
   const g: PageGeometry | null = await b.client.page.geometry.query({ tab }).catch(() => null);
   // Agents work in background tabs: there the mouse and keys would land in the user's tab in front. (Asked of the
   // browser, not of the page: some pages can't be read.)
-  const front = (await b.client.tabs.get.query({ tab }).catch(() => null))?.active;
-  if (!front) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'this tab is not in front, so real input would land in the tab that is; bring it forward with tab_focus first (only if the user is fine with that)' });
+  const it = await b.client.tabs.get.query({ tab }).catch(() => null);
+  if (!it?.active) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'this tab is not in front, so real input would land in the tab that is; bring it forward with tab_focus first (only if the user is fine with that)' });
   // The user's own card is theirs to press.
   if ([...D.gates.values()].some((x) => x.tab === tab)) throw new TRPCError({ code: 'FORBIDDEN', message: 'sutradhar is waiting for the user in this tab' });
   const title = g?.tabTitle ?? '';
@@ -219,7 +220,10 @@ export async function osAct(browserId: string, tab: number, a: { /** From the os
     if (!a.agent) return;
     let at = {};
     if (p) {
-      if (!g) return;   // a page no script runs in, or the browser's own interface
+      if (!g) {   // unread: fine for the browser's own pages, where no script runs and nobody pays
+        if (/^(https?|file):/.test(it.url) && !/^https:\/\/(addons\.mozilla\.org|chromewebstore\.google\.com|chrome\.google\.com\/webstore)\//.test(it.url)) throw new TRPCError({ code: 'PRECONDITION_FAILED', message: "can't read the page to see what is there; try again when it has loaded" });
+        return;
+      }
       const o = os.toScreen(w as never, g as never, 0, 0, 'viewport', scale), f = (g.dpr || 1) / (scale || 1);
       const v = { x: (p.x - o.x) / f, y: (p.y - o.y) / f };
       if (v.x < 0 || v.y < 0 || v.x >= g.innerWidth || v.y >= g.innerHeight) return;   // the browser's own menus and bars

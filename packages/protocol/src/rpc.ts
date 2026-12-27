@@ -26,6 +26,8 @@ export interface PeerOptions<Ctx> {
   idPrefix?: string;
   /** Prepended to every outgoing call's path ("hub." → the remote's `hub` sub-router). */
   pathPrefix?: string;
+  /** Asked right before a call is sent; throwing keeps it from going out. */
+  before?: () => void;
   /** How long a call may wait for its answer (ms; 0 or none: for good). Nothing is waited for longer, whoever asked. */
   limit?: (path: string, input: unknown) => number;
   /** Milliseconds that don't count towards a limit, so far (the user's Pause). */
@@ -90,6 +92,7 @@ export function createPeer<Remote extends AnyTRPCRouter, Ctx = unknown>(opts: Pe
         return () => {};
       }
       try {
+        opts.before?.();
         opts.send({ t: 'req', id, path: (opts.pathPrefix ?? '') + op.path, type: op.type, input: opts.translate ? opts.translate.out(op.path, op.input) : op.input });
       } catch (e) {
         waiting.delete(id);

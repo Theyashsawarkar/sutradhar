@@ -254,6 +254,42 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     assert.match(await card, /^timeout/);
   });
 
+  await only(t, 'what a step really presses is what counts: wrappers, labels, odd key names, second clicks, objects', async () => {
+    const said = async () => (await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#said').textContent" }));
+    sb.setAnswer('declined');
+    const never = async (steps, name) => {
+      await c.navigate.mutate({ url: site.url + '/pay-tricks.html' });
+      const r = await act(steps);
+      assert.doesNotMatch(await said(), /PAID/, `${name}: ${r}`);
+      return r;
+    };
+    assert.match(await never([{ do: 'click', selector: '#wrap' }], 'a box around the button'), /handoff-declined/);
+    await never([{ do: 'type', selector: '#wrap', value: 'x' }], 'typing on that box');
+    assert.match(await never([{ do: 'click', selector: '#lab' }], "the button's label"), /handoff-declined/);
+    for (const keys of ['Enter ', ' Enter', 'Shift + Enter', 'Space ', ' ', 'Return', 'KP_Enter']) await never([{ do: 'focus', selector: '.pay' }, { do: 'press', keys }], `the key ${JSON.stringify(keys)}`);
+    await never([{ do: 'focus', selector: '.pay' }, { do: 'type', selector: '#off', value: ' ', force: true }], 'a space typed at a field that is off');
+    await never([{ do: 'click', selector: '#twice', count: 2 }], 'a button that turns into Pay between two clicks');
+    await never([{ do: 'press', selector: '#note', keys: 'Enter' }], 'a card form whose card field only its label names');
+    await never([{ do: 'click', selector: '#obj' }], 'a page in an <object>');
+    assert.notEqual(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#obj').contentDocument.title" }), '"paid"');
+    // and what is nobody's to stop, works
+    assert.doesNotMatch(await act([{ do: 'check', selector: '#cb' }]), /FAILED/);
+    assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#cb').checked" }), 'true');
+    assert.doesNotMatch(await act([{ do: 'click', selector: '#corner' }]), /FAILED/, 'a button under the pill');
+    assert.match(await said(), /corner/);
+    await act([{ do: 'click', selector: '#ed' }]);
+    assert.doesNotMatch(await act([{ do: 'press', keys: 'h' }]), /FAILED/);
+    sb.setAnswer(null);
+  });
+
+  await only(t, 'two steps at once in one tab take turns', async () => {
+    await c.navigate.mutate({ url: site.url + '/pay.html' });
+    const long = 'a coupon of many words '.repeat(12);
+    const [typed] = await Promise.all([act([{ do: 'type', selector: '#coupon', value: long }]), new Promise((r) => setTimeout(r, 30)).then(() => act([{ do: 'focus', selector: '#pw' }]))]);
+    assert.doesNotMatch(typed, /FAILED/);
+    assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#coupon').value.length + ',' + document.querySelector('#pw').value.length" }), JSON.stringify(`${long.length},0`));
+  });
+
   await only(t, 'a click that must happen once does, also when it leaves the page', async () => {
     await c.navigate.mutate({ url: site.url + '/once.html' });
     await act([{ do: 'click', selector: '#go', once: true }]).catch((e) => assert.match(e.message, /may or may not/));

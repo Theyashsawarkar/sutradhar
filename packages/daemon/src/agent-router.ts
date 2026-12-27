@@ -19,6 +19,7 @@ import { runOfTab } from './tabs.ts';
 import { frame, recorder, startRecording, stopRecording } from './record.ts';
 import { addNote, formatNotes, readNotes, siteKey, writeNotes } from './notes.ts';
 import { paths } from './paths.ts';
+import { proceed, until } from './scope.ts';
 import { D, log, readLog, type BrowserConn, type Session } from './state.ts';
 import { agentProc, t, type Ctx } from './trpc.ts';
 
@@ -152,7 +153,7 @@ async function call<T>(s: Session, tool: string, detail: Record<string, unknown>
     await whileUserHasControl(ac.signal);
     // Stop may have come while this waited, here or for its browser: then it never starts.
     if (ac.signal.aborted || s.stopped) { ac.abort(); throw new Error('stopped'); }
-    const work = fn(ac.signal);
+    const work = until(ac.signal, () => fn(ac.signal));
     const r = await Promise.race([work, new Promise<never>((_ok, stop) => {
       ac.signal.addEventListener('abort', () => stop(new Error('stopped')), { once: true });
       if (!limit) return;
@@ -173,6 +174,19 @@ async function call<T>(s: Session, tool: string, detail: Record<string, unknown>
     if (ac.signal.aborted) throw new TRPCError({ code: 'CLIENT_CLOSED_REQUEST', message: 'stopped by the user' });
     throw e;
   } finally { clearTimeout(timer); s.calls.delete(ac); s.lastUsed = Date.now(); barChanged(); }
+}
+
+const turns = new Map<number, Promise<void>>();
+/** One act (or os_input) at a time in a tab: two at once would mix their keys, one moving the focus under the other's typing. */
+async function inTurn<T>(tab: number, fn: () => Promise<T>): Promise<T> {
+  for (let before; (before = turns.get(tab)); ) {
+    if ([...D.gates.values()].some((g) => g.tab === tab)) throw fail('PRECONDITION_FAILED', 'sutradhar is waiting for the user in this tab; wait for their answer');
+    proceed();
+    await Promise.race([before, new Promise((r) => setTimeout(r, 200))]);
+  }
+  let done!: () => void;
+  turns.set(tab, new Promise((r) => { done = r; }));
+  try { proceed(); return await fn(); } finally { turns.delete(tab); done(); }
 }
 
 /** `about`: the site it concerns, when that isn't the tab's. */
@@ -353,8 +367,8 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
       if (input.why) s.why = input.why;
       const steps = await onceOnly(b, tab, input.steps);
-      const r = await call(s, 'act', { tab, steps: input.steps.map((x) => x.do).join(',') }, (signal) =>
-        b.client.page.act.mutate({ tab, session: s.id, why: input.why, steps }, { signal }), actLimit(input.steps as never));
+      const r = await inTurn(tab, () => call(s, 'act', { tab, steps: input.steps.map((x) => x.do).join(',') }, (signal) =>
+        b.client.page.act.mutate({ tab, session: s.id, why: input.why, steps }, { signal }), actLimit(input.steps as never)));
       if (recorder.current?.tab === tab) void b.client.page.screenshot.query({ tab, format: 'jpeg', quality: 75, maxWidth: 1280 }).then((i) => frame(tab, i.data)).catch(() => {});
       const lines = r.results.map((x: any, i: number) => `${i + 1}. ${x.do}: ${x.ok ? 'ok' : 'FAILED'}${x.gate ? ` [${x.gate}]` : ''}${x.note ? ' — ' + x.note : ''}${x.error ? ' — ' + x.error : ''}`);
       if (r.results.length < input.steps.length) lines.push(`(${input.steps.length - r.results.length} step(s) not run)`);
@@ -548,7 +562,7 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
       await approve(s, b, tab, 'Use your mouse and keyboard', input.steps.map((x) => x.do + (x.keys ? ` ${x.keys}` : x.text ? ` "${x.text.slice(0, 30)}"` : x.x !== undefined ? ` ${x.x},${x.y}` : '')).join(', '), input.why);
       const out: string[] = [];
-      for (const st of input.steps) out.push(await call(s, 'os_input', { tab, do: st.do }, () => osAct(b.id, tab, { ...st, action: st.do, agent: { session: s.id, why: input.why } }), 0));
+      await inTurn(tab, async () => { for (const st of input.steps) out.push(await call(s, 'os_input', { tab, do: st.do }, () => osAct(b.id, tab, { ...st, action: st.do, agent: { session: s.id, why: input.why } }))); });
       return out.join('\n');
     }),
 

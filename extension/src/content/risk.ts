@@ -49,6 +49,9 @@ export function stepRisk(kind: string, el: Element | undefined, cfg: RiskConfig)
     if (isSecretField(el)) return { level: 'handoff', reason: 'this field takes a password, card number or one-time code', what };
   }
   if (kind === 'upload') return { level: 'none', what };
+  // A label presses its control: that is what's judged, whatever the label says.
+  const control = kind === 'click' || kind === 'check' ? (el.closest('label') as HTMLLabelElement | null)?.control : null;
+  if (control && control !== el && !control.contains(el)) { const r = stepRisk(kind, control, cfg); if (r.level !== 'none') return r; }
 
   if (kind === 'click' || kind === 'check' || kind === 'select' || kind === 'press' || kind === 'drag') {
     const role = roleOf(el) || el.localName;
@@ -96,8 +99,8 @@ function formHasPayment(form: Element) {
   for (const f of Array.from(form.querySelectorAll('input'))) {
     const ac = (f.getAttribute('autocomplete') ?? '').toLowerCase();
     if (ac.startsWith('cc-')) return true;
-    const hint = [f.name, f.id, f.getAttribute('placeholder')].join(' ').toLowerCase();
-    if (/card|cvv|cvc|expiry|upi/.test(hint) && SECRET_HINT.test(hint)) return true;
+    const hint = [f.name, f.id, f.getAttribute('placeholder'), f.getAttribute('aria-label'), nameOf(f)].join(' ').toLowerCase();
+    if (/card|cvv|cvc|expiry|exp ?date|security code|upi|iban|ifsc|account ?number|routing/.test(hint) && SECRET_HINT.test(hint)) return true;
   }
   return false;
 }

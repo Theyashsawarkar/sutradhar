@@ -7,7 +7,7 @@ import { Step } from '../../../packages/protocol/src/schemas.ts';
 import { act, showActing, clearInput } from './act.ts';
 import { rules, setRules } from './netrules.ts';
 import * as cdp from './cdp.ts';
-import { content, ext, frames, isGecko, navs, S, sleep, splitRef, waitLoad, type NetEntry } from './state.ts';
+import { content, ext, frames, isGecko, moves, navs, S, sleep, splitRef, waitLoad, type NetEntry } from './state.ts';
 
 const t = initTRPC.create({ isServer: true, allowOutsideOfServer: true });
 const p = t.procedure;
@@ -146,7 +146,10 @@ export const browserRouter = t.router({
     }),
     navigate: p.input(z.object({ tab: z.number(), url: z.string().optional(), action: z.enum(['back', 'forward', 'reload']).optional(), timeout: z.number().optional() }))
       .mutation(async ({ input }) => {
-        const since = navs.get(input.tab) ?? 0;
+        const steps = input.action === 'back' || input.action === 'forward' ? moves : navs, since = steps.get(input.tab) ?? 0;
+        const bare = (u?: string) => (u ?? '').split('#')[0];
+        // Only the part after # differs: the page stays, nothing loads.
+        const inPage = !!input.url?.includes('#') && bare(input.url) === bare((await ext.tabs.get(input.tab)).url);
         if (input.action === 'back') await ext.tabs.goBack(input.tab);
         else if (input.action === 'forward') await ext.tabs.goForward(input.tab);
         else if (input.action === 'reload') await ext.tabs.reload(input.tab);
@@ -154,7 +157,7 @@ export const browserRouter = t.router({
           try { await content(input.tab, 0, 'caption', { text: `Opening ${new URL(input.url).hostname}`, ms: 3000 }); } catch { /* blank or browser page */ }
           await ext.tabs.update(input.tab, { url: input.url });
         }
-        return tabInfo(await waitLoad(input.tab, input.timeout ?? 20000, since));
+        return tabInfo(await waitLoad(input.tab, input.timeout ?? 20000, inPage ? undefined : since, steps));
       }),
   }),
 
@@ -315,7 +318,7 @@ export const browserRouter = t.router({
     acting: p.input(z.object({ tab: z.number(), session: z.string(), on: z.boolean() })).mutation(async ({ input }) => { await showActing(input.tab, input.session, input.on); return true; }),
     /** Takes away every waiting card whose gate isn't in `open`. */
     clearCards: p.input(z.object({ open: z.array(z.string()) })).mutation(async ({ input }) => {
-      for (const [tab, st] of [...S.overlays]) if (st.mode === 'waiting' && !input.open.includes(st.id)) await unmark(tab);
+      for (const [tab, st] of [...S.overlays]) if (st.mode === 'waiting' && !input.open.includes(st.id) && S.overlays.get(tab) === st) await unmark(tab);
       return true;
     }),
     stop: p.mutation(async () => {

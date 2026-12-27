@@ -2,11 +2,11 @@
 // through CDP and only asks this file to find, scroll to and check the
 // element; on Firefox/Zen these synthetic events are the input.
 
-import { describe, hasBox, isEditable, isSecretField, isVisible, ours, refFor, roleOf, shadowOf } from './dom.ts';
+import { deepActive, describe, hasBox, isEditable, isSecretField, isVisible, ours, refFor, roleOf, shadowOf } from './dom.ts';
 import { locate } from './snapshot.ts';
 import { stepRisk, type Risk, type RiskConfig } from './risk.ts';
 import { state } from './hooks.ts';
-import { noteStepTarget } from './overlay.ts';
+import { noteStepTarget, makeWay } from './overlay.ts';
 
 const W: any = (window as any).wrappedJSObject ?? window; // page compartment on Firefox
 const cloneInto: any = (globalThis as any).cloneInto ?? ((x: unknown) => x);
@@ -39,6 +39,8 @@ const raf = async () => {
 const catchUp = async () => { for (let i = 0; i < 6; i++) await yieldTask(); if (!document.hidden) await sleep(30); };
 
 export function target(t: any): Element {
+  if (t.focused) { const f = deepActive(); if (!f) throw new Error('nothing has the focus'); return f; }
+  if (t.x !== undefined && !t.ref && !t.selector && !t.text) makeWay(t.x, t.y);
   const el = locate(t);
   if (!el) throw new Error(`no element matches ${JSON.stringify(t)}; take a snapshot or use find`);
   return el;
@@ -83,6 +85,7 @@ export async function prepare(t: any, kind: string, cfg: RiskConfig, force = fal
     return undefined;
   };
   let covered: string | undefined;
+  makeWay(x, y);
   if (!atPoint) {
     covered = coverOf(x, y);
     if (covered) {
@@ -150,12 +153,20 @@ export function synthHover(el: Element, x: number, y: number) {
   for (const t of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) mouse(el, t, x, y);
 }
 
-export function synthClick(el: Element, x: number, y: number, button: 'left' | 'right' | 'middle' = 'left', count = 1, mods: string[] = []) {
-  const b = button === 'right' ? 2 : button === 'middle' ? 1 : 0;
+/** What a synthetic click on `el` at that point presses: the innermost thing under it that belongs to `el`. */
+export function pressedBy(el: Element, x: number, y: number): Element {
   const hit = deepHit(x, y);
-  const t = hit && (el.contains(hit) || hit.contains(el)) ? hit : el;
+  return hit && (el.contains(hit) || hit.contains(el)) ? hit : el;
+}
+
+/** `may` throws when what's about to be pressed is the user's to press: asked before each press, as the first may change the page. */
+export function synthClick(el: Element, x: number, y: number, button: 'left' | 'right' | 'middle' = 'left', count = 1, mods: string[] = [], may: (t: Element) => void = () => {}) {
+  const b = button === 'right' ? 2 : button === 'middle' ? 1 : 0;
+  const t = pressedBy(el, x, y);
+  may(t);
   synthHover(t, x, y);
   for (let i = 1; i <= count; i++) {
+    may(t);
     mouse(t, 'pointerdown', x, y, b, i, mods);
     mouse(t, 'mousedown', x, y, b, i, mods);
     if (i === 1) focusable(t)?.focus({ preventScroll: true } as FocusOptions);
@@ -276,9 +287,9 @@ function key(el: Element, type: string, k: string, code?: string, mods: string[]
 /** Synthetic key press, emulating what the browser itself would do for it. */
 export function synthKey(el: Element | null, chord: string) {
   const parts = chord.split('+');
-  const k = parts.pop()!;
+  const last = parts.pop()!, k = /^space$/i.test(last) ? ' ' : last;
   const mods = parts.map((m) => ({ ctrl: 'Control', cmd: 'Meta', super: 'Meta', option: 'Alt' } as Record<string, string>)[m.toLowerCase()] ?? m);
-  const t = el ?? document.activeElement ?? document.body;
+  const t = el ?? deepActive() ?? document.body;
   const okDown = t.dispatchEvent(new W.KeyboardEvent('keydown', pageObj({ key: k, code: k, bubbles: true, cancelable: true, composed: true,
     ctrlKey: mods.includes('Control'), shiftKey: mods.includes('Shift'), altKey: mods.includes('Alt'), metaKey: mods.includes('Meta') })));
   if (okDown && !mods.length) {
@@ -459,9 +470,9 @@ export async function waitFor(t: { ref?: string; selector?: string; text?: strin
     return true;
   };
   // A change in the page wakes it: a background tab's timers come once a second. The timer stays for changes only CSS
-  // makes. On a page that never sits still, a look takes at most a third of the time.
+  // makes. On a page that never sits still, looking takes a small part of the time.
   let wake = () => {}, cost = 0, last = 0;
-  const seen = new MutationObserver(() => { if (performance.now() - last >= cost * 2) wake(); });
+  const seen = new MutationObserver(() => { if (performance.now() - last >= cost * 4) wake(); });
   seen.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   try {
     while (Date.now() < deadline && !signalStop()) {

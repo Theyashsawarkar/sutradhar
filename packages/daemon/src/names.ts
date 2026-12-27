@@ -13,7 +13,7 @@ let known: Map<string, Named> | undefined;
 function load() {
   if (!known) {
     known = new Map();
-    try { for (const [p, n] of Object.entries(JSON.parse(readFileSync(file(), 'utf8')) as Record<string, Named>)) if (Date.now() - n.seen < KEEP_MS) known.set(p, n); } catch { /* none yet */ }
+    try { for (const [p, n] of Object.entries(JSON.parse(readFileSync(file(), 'utf8')) as Record<string, Named>)) if (n?.id && Date.now() - n.seen < KEEP_MS) known.set(p, { ...n, beside: n.beside ?? [] }); } catch { /* none yet */ }
   }
   return known;
 }
@@ -34,12 +34,19 @@ export function nameFor(profile: string, kind: string, connected: string[]): str
     if (!me.beside.includes(other.id)) me.beside.push(other.id);
     if (!other.beside.includes(me.id)) other.beside.push(me.id);
   }
+  save();
+  return me.id;
+}
+
+/** It just went away: the thirty days count from now. */
+export function seenNow(profile: string) { const n = load().get(profile); if (n) { n.seen = Date.now(); save(); } }
+
+function save() {
   try {
     mkdirSync(paths.state, { recursive: true, mode: 0o700 });
-    writeFileSync(file() + '.new', JSON.stringify(Object.fromEntries(all), null, 1), { mode: 0o600 });
+    writeFileSync(file() + '.new', JSON.stringify(Object.fromEntries(load()), null, 1), { mode: 0o600 });
     renameSync(file() + '.new', file());
   } catch { /* remembered until this daemon ends */ }
-  return me.id;
 }
 
 /** Are these two known to be different profiles (they were connected at the same time)? */

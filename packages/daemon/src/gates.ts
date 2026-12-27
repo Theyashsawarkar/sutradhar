@@ -8,6 +8,7 @@ import { barChanged } from './bar.ts';
 import { loadConfig } from './config.ts';
 import { notify, type Shown } from './notify.ts';
 import { focusWindow } from './osinput.ts';
+import { outside } from './scope.ts';
 import { D, log, type Gate, type Outcome } from './state.ts';
 
 function host(url: string) { try { return new URL(url).hostname; } catch { return url; } }
@@ -67,9 +68,9 @@ export async function openGate(g: Omit<Gate, 'id' | 'created' | 'resolve'>, time
   if (waiting) waiting.held = (waiting.held ?? 0) + Date.now() - opened;
   barChanged();
   // Back to "acting" (the step continues or the act call returns and clears it).
-  browser?.client.ui.show.mutate({ tab: g.tab, state: { mode: 'acting', session: g.session } })
+  outside(() => browser?.client.ui.show.mutate({ tab: g.tab, state: { mode: 'acting', session: g.session } })
     // Outside an act nobody else puts the "working here" marks away.
-    .then(() => (g.inAct ? undefined : browser.client.ui.acting.mutate({ tab: g.tab, session: g.session, on: false }))).catch(() => {});
+    .then(() => (g.inAct ? undefined : browser.client.ui.acting.mutate({ tab: g.tab, session: g.session, on: false }))).catch(() => {}));
   log({ session: g.session, gate: g.kind, url: g.url, title: g.title, what: g.what, outcome });
   return outcome;
 }
