@@ -43,6 +43,7 @@ const adminRouter = t.router({
   })),
   jobs: t.router({
     list: t.procedure.query(() => { const l = queue!.list(); queue!.look_at(); return l; }),
+    show: t.procedure.input(z.object({ id: z.string() })).query(({ input }) => queue!.show(input.id)),
     poke: t.procedure.mutation(() => { void queue!.poke(); }),
     change: t.procedure.input(z.object({ id: z.string(), to: z.enum(['reopen', 'close', 'retry', 'drop']) })).mutation(({ input }) => queue![input.to](input.id)),
   }),

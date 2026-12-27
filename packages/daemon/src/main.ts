@@ -28,7 +28,7 @@ const HELP = `sutradhar ${VERSION}: lets AI agents use your real browser (Chrome
                                 film sutradhar's tab (pointer and captions included)
   sutradhar jobs                what runs, waits and went wrong in the queue
   sutradhar job add ID [--title T] [--at TIME] [--timed] [--kind K] [--limit MIN] [--tries N] -- COMMAND…
-                                queue work for the user's browser (job retry | drop | close ID)
+                                queue work for the user's browser (job show | retry | drop | close ID)
   sutradhar log [-n N]          recent actions, newest last
   sutradhar log --sum [DAYS]    what the calls cost, by tool (7 days)
   sutradhar call TOOL [JSON]    call a tool as an agent would ("sutradhar tools" lists them)
@@ -56,6 +56,7 @@ async function job([what, ...rest]: string[]): Promise<string> {
   const daemon = async <T>(fn: (c: NonNullable<Awaited<ReturnType<typeof admin>>>['client']) => Promise<T>) => { const a = await admin(); if (!a) throw new Error('daemon not running: try again when it is'); try { return await fn(a.client); } finally { a.done(); } };
   if (what === 'poke') { await daemon((c) => c.jobs.poke.mutate()).catch(() => {}); return ''; }
   if (what === 'retry' || what === 'drop' || what === 'close') { const id = rest[0]; if (!id) throw new Error(`usage: sutradhar job ${what} ID`); return daemon((c) => c.jobs.change.mutate({ id, to: what })); }
+  if (what === 'show') { const id = rest[0]; if (!id) throw new Error('usage: sutradhar job show ID'); return JSON.stringify(await daemon((c) => c.jobs.show.query({ id }))); }
   if (what !== 'add') throw new Error('usage: sutradhar job add ID [--title T] [--at TIME] [--timed] [--kind K] [--site HOST]… [--limit MIN] [--tries N] [--owner NAME] [--reopen] -- COMMAND…');
   const cut = rest.indexOf('--'), opts = cut < 0 ? rest : rest.slice(0, cut), cmd = cut < 0 ? [] : rest.slice(cut + 1), id = opts.shift() ?? '';
   const spec: JobSpec = { id, title: id, cmd, sites: [] };

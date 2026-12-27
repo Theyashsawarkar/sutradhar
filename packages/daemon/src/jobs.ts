@@ -251,6 +251,12 @@ export class Queue {
   /** The user looked at the list: failures in it aren't news any more. */
   look_at() { for (const j of this.all()) if (j.state === 'failed' && !j.seen) this.save({ ...j, seen: true }); this.w.changed(); }
 
+  /** For programs (`sutradhar job show`): reading isn't the user looking, so failures stay news. */
+  show(id: string) {
+    const j = this.get(id), running = this.all().find((x) => x.state === 'running' && x.id !== id);
+    return { id: j.id, title: j.title, state: j.state, tries: j.tries, max_tries: j.max_tries, next_at: j.next_at, last_error: j.last_error ?? '', held: this.w.held() || '', ahead: j.state === 'waiting' && running ? running.title : '' };
+  }
+
   /** For people: what runs, what waits and until when, what went wrong. */
   list(): string {
     const order: JobState[] = ['running', 'waiting', 'failed', 'done', 'dropped'], now = this.w.now();

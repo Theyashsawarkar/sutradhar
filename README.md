@@ -323,6 +323,7 @@ sutradhar record start|stop [--webm]
 sutradhar jobs                what runs, waits and went wrong in the queue
 sutradhar job add ID [--title T] [--at TIME] [--timed] [--kind K] [--limit MIN] [--tries N] -- COMMAND…
                               queue work for your browser: one job after another, none lost (exit 75: try again)
+sutradhar job show ID         one job as JSON, for programs: its state, tries, last error and what runs before it
 sutradhar job retry|drop|close ID
 sutradhar log [-n N]          recent actions
 sutradhar log --sum [DAYS]    what the calls cost, by tool: how many, failed, size of the answers, time (7 days)

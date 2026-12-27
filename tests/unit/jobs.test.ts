@@ -158,3 +158,12 @@ it('a full disk: nothing starts that is not written down, results are kept, and 
   try { await q.poke(); await later(1); await later(1); expect(w.started).toEqual(['a.1']); expect(w.notes.filter((n) => n.title.includes('saved'))).toHaveLength(1); expect(q.all().find((j) => j.id === 'a')!.state).toBe('done'); } finally { chmodSync(jobsDir(), 0o700); }
   await later(1); expect(readJob('a')!.state).toBe('done'); expect(w.started).toEqual(['a.1', 'b.1']);
 });
+
+describe('show', () => {
+  it('says what runs before a job, and a program reading a failure leaves it news', async () => {
+    add('a', { max_tries: 1, title: 'The first' }); add('b'); await q.poke();
+    expect(q.show('b')).toMatchObject({ state: 'waiting', ahead: 'The first', held: '' }); expect(q.show('a')).toMatchObject({ state: 'running', ahead: '' });
+    await end('a', 'exit-code', 1); w.hold = 'Stop'; expect(q.show('a')).toMatchObject({ state: 'failed', tries: 1, held: 'Stop' }); expect(readJob('a')!.seen).toBeFalsy();
+    expect(() => q.show('nobody')).toThrow('no job nobody');
+  });
+});

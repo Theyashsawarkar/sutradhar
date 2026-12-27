@@ -60,6 +60,7 @@ test('jobs run one after another, each result is taken, and the same id is queue
   assert.deepEqual(x.lines(), ['one starts', 'two starts']);
   assert.match(await x.add('one', 'true'), /already queued \(done\)/); assert.match(await x.add('one', 'true', '--reopen'), /queued again/); await x.is('one', 'done'); assert.equal(x.job('one').run, 2);
   assert.deepEqual(readdirSync(x.dir).filter((n) => !n.endsWith('.json')), []);
+  assert.partialDeepStrictEqual(JSON.parse(await x.cli('job', 'show', `${me}-one`)), { state: 'done', ahead: '' });
   assert.match(await x.cli('jobs'), /done +t\d+-one  One 100% "\$HOME"/);
 });
 
