@@ -214,7 +214,7 @@ const BELOW = '[role=group], [role~=treeitem], [role=menu], [role=tree], [role^=
 export function wordsOf(el: Element, whole = false): { names: string[]; parts: string[] } {
   // A real button is one thing, whatever it is put together from.
   const apart = whole || el.matches('button, [role~=button]') ? null : el.matches('[role~=treeitem], [role^=menuitem]') ? BELOW : OWN;
-  const parts: string[] = [], holder = !!apart && !!el.querySelector(apart);
+  const parts: string[] = [], titles: string[] = [], holder = !!apart && !!el.querySelector(apart);
   let left = 400;
   const walk = (node: Node, depth: number) => {
     if (depth > 30 || left <= 0) return;
@@ -223,14 +223,16 @@ export function wordsOf(el: Element, whole = false): { names: string[]; parts: s
     if (holder && node !== el && node.matches(apart!)) return;
     if (node.localName === 'title' && node.closest('svg')) { parts.push(node.textContent ?? ''); return; }
     if (!isVisible(node, true) && getComputedStyle(node).display !== 'contents') return;
-    parts.push(node.getAttribute('aria-label') ?? '', node.getAttribute('alt') ?? '', node.getAttribute('title') ?? '');
+    parts.push(node.getAttribute('aria-label') ?? '', node.getAttribute('alt') ?? '');
+    const title = node.getAttribute('title');
+    if (title) titles.push(clean(title));   // a note beside the words, not one of them: judged by itself
     if (node.localName === 'input' && /^(button|submit|reset|image)$/.test((node as HTMLInputElement).type)) parts.push((node as HTMLInputElement).value);
     for (const c of renderedChildren(node)) walk(c, depth + 1);
   };
   walk(el, 0);
-  const said = parts.map(clean).filter(Boolean), all = said.join(' ');
+  const said = parts.map(clean).filter(Boolean), all = said.join(' ') || titles.join(' ');
   if (holder && !all) return wordsOf(el, true);   // all its words are in there: then they are its own
-  return { names: [...new Set([...(holder ? [] : [nameOf(el), clean(textOf(el, 0, true, { n: 400 }))]), all])].filter(Boolean), parts: [...new Set(said)] };
+  return { names: [...new Set([...(holder ? [] : [nameOf(el), clean(textOf(el, 0, true, { n: 400 }))]), all])].filter(Boolean), parts: [...new Set([...said, ...titles])] };
 }
 
 /** `left`: how many more characters are wanted; a name never needs a whole page read. */

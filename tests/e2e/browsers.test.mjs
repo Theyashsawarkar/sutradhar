@@ -29,7 +29,7 @@ async function browser(sb, { kind = 'zen', pid = 100, start = '1', tabs = [[12, 
       list: p.query(() => [...st.tabs.keys()].map(info)),
       get: p.input(any).query(({ input }) => info(input.tab)),
       open: p.input(any).mutation(({ input }) => { const id = st.next++; st.tabs.set(id, { url: input.url, agent: input.session }); return info(id); }),
-      close: p.input(any).mutation(({ input }) => { info(input.tab); st.tabs.delete(input.tab); return 'closed'; }),
+      close: p.input(any).mutation(async ({ input }) => { info(input.tab); st.tabs.delete(input.tab); await st.onClose?.(input.tab); return 'closed'; }),
       navigate: p.input(any).mutation(async ({ input }) => { while (st.hang && !st.gone) await sleep(20); info(input.tab); st.tabs.get(input.tab).url = input.url; return info(input.tab); }),
       claim: p.input(any).mutation(() => true),
       focus: p.input(any).mutation(({ input }) => { st.focused = input.tab; return info(input.tab); }),
@@ -394,4 +394,12 @@ test('a recording outlives its tab: Stop still saves it', async (t) => {
   await sleep(700); await a.open('https://b.example/');
   const said = await a.c.record.mutate({ action: 'stop', path: `${sb.dir}/out.gif` });
   assert.match(said, /saved/); assert.equal(readFileSync(`${sb.dir}/out.gif`).subarray(0, 3).toString(), 'GIF');
+});
+
+test('closing the current tab goes back to the one before', async (t) => {
+  const { sb } = await setup(t);
+  const zen = await browser(sb), a = await agent(sb), first = await a.open('https://a.example/'), second = await a.open('https://b.example/');
+  zen.st.onClose = (id) => zen.hub.event.mutate({ kind: 'tab-removed', tab: id, data: {} });   // as a browser does, before it answers
+  await a.c.tab_close.mutate({ tab: second });
+  assert.match(await a.c.tabs.query({}), new RegExp(`current tab: ${first}`));
 });

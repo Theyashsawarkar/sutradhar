@@ -294,8 +294,9 @@ export const agentRouter = t.router({
 
   tab_close: agentProc.meta({ description: 'Close one of your tabs (a tab the user lent you is handed back instead). Close each tab once you are done with it; when your session ends, every tab you opened is closed for you.' }).input(z.object({ tab: z.number() })).mutation(async ({ ctx, input }) => {
     const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
+    const rest = [...s.tabs].filter((x) => x !== tab), was = s.tab === tab;   // the browser says it closed before the answer comes
     const how = await call(s, 'tab_close', { tab }, () => b.client.tabs.close.mutate({ tab }));
-    s.tabs.delete(tab); s.lent.delete(tab); if (s.tab === tab) current(s, [...s.tabs].at(-1));
+    s.tabs.delete(tab); s.lent.delete(tab); if (was) current(s, rest.findLast((x) => s.tabs.has(x)));
     return how === 'returned' ? `tab ${tab} handed back to the user (it's theirs: not closed)` : `closed tab ${tab}`;
   }),
 
