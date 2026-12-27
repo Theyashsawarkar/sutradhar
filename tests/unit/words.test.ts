@@ -24,6 +24,8 @@ describe('when a name says "pay"', () => {
     ['12 December 2026 Acme Stores, Main Road Purchase ₹499.00 Balance after this ₹12,340.00', true, false, false],
     ['10 December 2026 Asha Rao, savings account Transfer ₹2,000.00', true, false, false],
     ['Transfer', true, true, false],
+    ['Subscribe to Premium for ₹499 a month, cancel any time you like', true, true, false],
+    ['Donate ₹500 to the school meals fund from your saved UPI account today', true, true, false],
     ['Transfer money', true, true, true],
     ['Blue running shoes for men, size 9, in stock – Buy now', true, true, false],
     ['', false, false, false],
