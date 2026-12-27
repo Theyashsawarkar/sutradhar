@@ -106,7 +106,7 @@ export function keyRisk(key: KeyKind, el: Element | undefined, cfg: RiskConfig):
 }
 
 /** Things that are pressed. (Not a text field or a drop-down: a click there only opens it.) */
-const CONTROL = 'button, a[href], area[href], [role~=button], [role~=link], [role~=menuitem], [role~=menuitemradio], [role~=menuitemcheckbox], [role~=option], [role~=tab], [role~=switch], [role~=checkbox], [role~=radio], [role~=treeitem], [role~=slider], input[type=range], input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio], summary, label';
+const CONTROL = 'button, a, area[href], [role~=button], [role~=link], [role~=menuitem], [role~=menuitemradio], [role~=menuitemcheckbox], [role~=option], [role~=tab], [role~=switch], [role~=checkbox], [role~=radio], [role~=treeitem], [role~=slider], input[type=range], input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio], summary, label';
 
 /** How sure it is that something is a button: a real control; a link, which may hold a whole teaser; built to be clicked; or only text, whose handler can't be seen. */
 export type How = 'control' | 'link' | 'clickable' | 'text';
@@ -115,8 +115,11 @@ export type How = 'control' | 'link' | 'clickable' | 'text';
 function pressedThings(el: Element): { target: Element; how: How }[] {
   // Using a field or a drop-down presses nothing, whatever its label says.
   if (/^(select|textarea|optgroup)$/.test(el.localName) || (el.localName === 'input' && !el.matches(CONTROL))) return [];
-  const control = closestAround(el, CONTROL), out: { target: Element; how: How }[] = control ? [{ target: control, how: control.matches('a[href], area[href], [role~=link]') ? 'link' : 'control' }] : [];
-  for (let e: Element | null = el, i = 0; e && e !== document.body && e !== control && i < 15; e = around(e), i++) if (looksClickable(e)) { out.push({ target: e, how: 'clickable' }); break; }
+  const control = closestAround(el, CONTROL), out: { target: Element; how: How }[] = control ? [{ target: control, how: control.matches('a, area[href], [role~=link]') ? 'link' : 'control' }] : [];
+  for (let e: Element | null = el, i = 0; e && e !== document.body && e !== control && i < 15; e = around(e), i++) {
+    const named = /button|link/.test(e.localName);   // <shop-button>: what it is called says what it is
+    if (named || looksClickable(e)) { out.push({ target: e, how: named ? 'link' : 'clickable' }); break; }
+  }
   // A component's text is its own, but drawn in a slot, perhaps inside a button in there: that button is pressed too. One
   // without slots draws its own button.
   const root = shadowOf(el), slots = Array.from(root?.querySelectorAll('slot') ?? []).slice(0, 8);
@@ -139,11 +142,13 @@ export function saysSo(name: string, how: How, words: string): boolean {
   const n = name.replace(/\s+/g, ' ').trim().toLowerCase(), says = (pattern: string) => new RegExp(pattern, 'iu').test(n);
   const begins = `^[^\\p{L}]*(?:${words})`, ends = '[^\\p{L}]*$';
   if (how === 'control') return new RegExp(words, 'iu').test(n.slice(0, 120));
-  if (how === 'link') return n.length <= 60 ? says(words) : says(begins) || says(`(?:${words})${ends}`);
-  // A word that names an entry as often as a deed counts at the start, not further on (a row that says "12 Jan Transfer ₹500").
+  // Short: anywhere in it ("Confirm transfer"). That a short row of a statement gets a card too costs less than a transfer nobody saw.
+  if (how !== 'text' && n.length <= (how === 'link' ? 60 : 40)) return says(words);
+  if (how === 'link') return says(begins) || says(`(?:${words})${ends}`);
+  // A word that names an entry as often as a deed counts at the start, not at the end or alone (a row that says "Transfer").
   const deed = `(?!(?:${ENTRY})(?!\\p{L})(?! *(?:now|money|funds)\\b))(?:${words})`;
   if (how === 'text') return says(`^[^\\p{L}]*(?:${deed})${ends}`);
-  return says(begins) || says(n.length <= 40 ? deed : `(?:${deed})${ends}`);
+  return says(begins) || says(`(?:${deed})${ends}`);
 }
 
 function isSubmit(el: Element) {
