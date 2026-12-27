@@ -402,4 +402,7 @@ test('closing the current tab goes back to the one before', async (t) => {
   zen.st.onClose = (id) => zen.hub.event.mutate({ kind: 'tab-removed', tab: id, data: {} });   // as a browser does, before it answers
   await a.c.tab_close.mutate({ tab: second });
   assert.match(await a.c.tabs.query({}), new RegExp(`current tab: ${first}`));
+  // closed while a new one opens: the new one is where the work goes on
+  const third = await a.open('https://c.example/'), [, fourth] = await Promise.all([a.c.tab_close.mutate({ tab: third }), a.open('https://d.example/')]);
+  assert.match(await a.c.tabs.query({}), new RegExp(`current tab: ${fourth}`));
 });
