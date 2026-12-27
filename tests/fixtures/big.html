@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Big page</title></head><body>
+<p>top of the page</p><button id="go">Go there</button> <div id="hover">hover me</div> <p id="late"></p>
+<script>
+let outer = document.body; for (let i = 0; i < 20; i++) { const d = document.createElement('div'); outer.appendChild(d); outer = d; }
+outer.insertAdjacentHTML('beforeend', Array.from({ length: 2500 }, (_, i) => `<div>row ${i} <span>some words about item ${i}</span></div>`).join('') + '<button id="end">Far button</button>');
+document.getElementById('end').onclick = (e) => { e.target.textContent = 'Pressed far'; };
+const rows = Array.from({ length: 20000 }, (_, i) => ({ id: i, name: 'row ' + i, at: { x: i, y: i } }));
+const t = performance.now(); console.log('rows', rows); document.title = 'Big page, logged in ' + Math.round(performance.now() - t);
+</script></body></html>

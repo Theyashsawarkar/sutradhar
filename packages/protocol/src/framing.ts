@@ -65,14 +65,16 @@ export function createJoiner() {
 
 /** Line splitter for NDJSON streams (works on Node Buffers/strings). */
 export function createLineReader(onLine: (line: string) => void) {
-  let buf = '';
+  let parts: string[] = [];
   return (chunk: string) => {
-    buf += chunk;
-    let nl: number;
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl);
-      buf = buf.slice(nl + 1);
+    // Only the new piece is looked through: a big message comes in hundreds of them.
+    let from = 0, nl: number;
+    while ((nl = chunk.indexOf('\n', from)) >= 0) {
+      const line = parts.join('') + chunk.slice(from, nl);
+      parts = [];
+      from = nl + 1;
       if (line.trim()) onLine(line);
     }
+    if (from < chunk.length) parts.push(chunk.slice(from));
   };
 }

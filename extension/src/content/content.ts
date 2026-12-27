@@ -67,7 +67,7 @@ function start() {
     focus: (a) => { (target(a.target) as HTMLElement).focus(); return true; },
     key: (a) => { synthKey(a.target ? target(a.target) : null, a.keys); return true; },
     select: (a) => selectOption(target(a.target), Array.isArray(a.value) ? a.value : [a.value]),
-    scroll: (a) => scroll(a.target && Object.keys(a.target).length ? target(a.target) : undefined, a.direction, a.amount),
+    scroll: (a) => scroll(a.target && Object.keys(a.target).length ? target(a.target) : undefined, a.direction, a.amount, a.away),
     scrollPoint: (a) => scrollPoint(a.target && Object.keys(a.target).length ? target(a.target) : undefined),
     drag: async (a) => synthDrag(target(a.from), target(a.to), a.fx, a.fy, a.tx, a.ty),
     upload: (a) => upload(target(a.target), a.files),

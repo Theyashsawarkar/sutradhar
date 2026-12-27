@@ -51,6 +51,7 @@ export function snapshot(opts: SnapshotOptions = {}): { text: string; frames: Fr
     if (node.nodeType === Node.TEXT_NODE) {
       if (opts.interactive) return;
       const t = (node.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (t && opts.viewport && node.parentElement && !inViewport(node.parentElement)) return;
       if (t) push(depth, `text: ${t.length > 400 ? t.slice(0, 397) + '…' : t}`);
       return;
     }
@@ -162,23 +163,23 @@ export function find(query: string, opts: { role?: string; limit?: number } = {}
   const limit = opts.limit ?? 20;
   const exact: Match[] = [];
   const partial: Match[] = [];
-  let selectorMatches: Element[] = [];
-  try { selectorMatches = /^[#.\[]|^[a-z]+[#.\[:]/i.test(query) ? deepQueryAll(document, query) : []; } catch { /* not a selector */ }
+  let selectorMatches = new Set<Element>();
+  try { if (/^[#.\[]|^[a-z]+[#.\[:]/i.test(query)) selectorMatches = new Set(deepQueryAll(document, query)); } catch { /* not a selector */ }
   for (const el of allElements(document)) {
     if (!isVisible(el) || !hasBox(el)) continue;
     let role = roleOf(el);
     if (!role && looksClickable(el)) role = 'clickable';
     if (opts.role && role !== opts.role) continue;
-    const name = nameOf(el).toLowerCase();
     const interactive = INTERACTIVE.has(role);
-    if (selectorMatches.includes(el)) { exact.push({ ref: refFor(el), what: describe(el) }); continue; }
+    if (selectorMatches.has(el)) { exact.push({ ref: refFor(el), what: describe(el) }); continue; }
     if (!interactive && role !== 'heading' && role !== 'img') {
       // Plain text: match the smallest element holding the words.
       if (!q || el.children.length > 0) continue;
       const t = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
-      if (t.toLowerCase().includes(q)) partial.push({ ref: refFor(el), what: describe(el), text: t.slice(0, 160) });
+      if (partial.length < limit && t.toLowerCase().includes(q)) partial.push({ ref: refFor(el), what: describe(el), text: t.slice(0, 160) });
       continue;
     }
+    const name = nameOf(el).toLowerCase();   // only now: for a container it reads everything inside it
     if (!q) { exact.push({ ref: refFor(el), what: describe(el) }); continue; }
     if (name === q || role === q) exact.push({ ref: refFor(el), what: describe(el) });
     else if (name.includes(q) || (el.getAttribute('placeholder') ?? '').toLowerCase().includes(q) || (el.getAttribute('name') ?? '').toLowerCase() === q)

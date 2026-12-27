@@ -347,10 +347,10 @@ export function scrollPoint(el: Element | undefined) {
   return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(r.height, innerHeight) / 2) };
 }
 
-export async function scroll(el: Element | undefined, direction?: string, amount?: number | 'page' | 'end') {
+export async function scroll(el: Element | undefined, direction?: string, amount?: number | 'page' | 'end', away = false) {
   const scroller = el ? scrollableOf(el) : pageScroller();
   // Smooth like a wheel where the user can see it; instant in a hidden tab.
-  const behavior = (document.hidden ? 'instant' : 'smooth') as ScrollBehavior;
+  const behavior = (document.hidden || away ? 'instant' : 'smooth') as ScrollBehavior;
   const settle = () => new Promise<void>((r) => { if (behavior !== 'smooth') return r(); let done = false; const end = () => { if (!done) { done = true; r(); } }; scroller.addEventListener('scrollend', end, { once: true }); (scroller === document.scrollingElement ? window : scroller).addEventListener('scrollend', end, { once: true }); setTimeout(end, 900); });
   if (el && !direction) { el.scrollIntoView({ block: 'center', behavior }); await settle(); return 'scrolled into view'; }
   const dir = direction ?? 'down';
@@ -458,11 +458,20 @@ export async function waitFor(t: { ref?: string; selector?: string; text?: strin
     } catch { return false; }
     return true;
   };
-  while (Date.now() < deadline && !signalStop()) {
-    if (present() !== !!t.gone) return true;
-    await sleep(100);
-  }
-  return false;
+  // A change in the page wakes it: a background tab's timers come once a second. The timer stays for changes only CSS
+  // makes. On a page that never sits still, a look takes at most a third of the time.
+  let wake = () => {}, cost = 0, last = 0;
+  const seen = new MutationObserver(() => { if (performance.now() - last >= cost * 2) wake(); });
+  seen.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  try {
+    while (Date.now() < deadline && !signalStop()) {
+      const t0 = performance.now();
+      if (present() !== !!t.gone) return true;
+      last = performance.now(); cost = last - t0;
+      await new Promise<void>((r) => { const timer = setTimeout(r, 100); wake = () => { clearTimeout(timer); r(); }; });
+    }
+    return false;
+  } finally { seen.disconnect(); }
 }
 
 export { roleOf };

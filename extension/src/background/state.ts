@@ -122,14 +122,19 @@ export function splitRef(ref: string): { frameId: number; ref: string } {
   return { frameId: 0, ref };
 }
 
-export async function waitLoad(tabId: number, timeout = 20000) {
+/** How often each tab's own page changed: a navigation is known to have arrived when this goes up (background.ts). */
+export const navs = new Map<number, number>();
+
+/** `since`: what navs said before a navigation was asked for; the old page, still "complete", is then never taken for the new one. */
+export async function waitLoad(tabId: number, timeout = 20000, since?: number) {
   const end = Date.now() + timeout;
   // Give a navigation a moment to start, then wait for it to finish.
   const t0 = Date.now();
   while (Date.now() < end) {
     const tab = await ext.tabs.get(tabId);
-    if (tab.status === 'complete' && Date.now() - t0 > 150) return tab;
-    await sleep(100);
+    const settled = since === undefined ? Date.now() - t0 > 150 : (navs.get(tabId) ?? 0) > since || Date.now() - t0 > 1500;
+    if (tab.status === 'complete' && settled) return tab;
+    await sleep(25);
   }
   return ext.tabs.get(tabId);
 }

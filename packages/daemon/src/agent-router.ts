@@ -340,7 +340,7 @@ export const agentRouter = t.router({
       return m.length ? m.map((x: any) => `${x.ref}  ${x.what}${x.text ? `  "${x.text}"` : ''}`).join('\n') : 'nothing matched';
     }),
 
-  act: agentProc.meta({ description: `Do things in the page, in order: click, hover, move, type, press, select, check, fill, clear, focus, scroll, drag, upload, wait. Target elements by ref (from snapshot/find), selector, text, or x/y. Stops at the first failure.
+  act: agentProc.meta({ description: `Do things in the page, in order: click, hover, move, type, press, select, check, fill, clear, focus, scroll, drag, upload, wait. Target an element by ref (from snapshot/find: "e12", or "f3:e7" in a frame), selector (CSS, first match), text (visible text or accessible name; exact first, then contains) or x+y (viewport CSS pixels, for canvas and maps). force acts even if it looks covered or disabled; trusted uses the real mouse and keyboard (Firefox/Zen; Chrome's input always counts as real). Stops at the first failure.
 Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/delete-account buttons are never done by you: the user is notified, does it themselves, and you get the result (gate=handoff-done). Send/publish/delete need the user's Allow first.`, untrusted: true })
     .input(z.object({ ...TabArg, steps: z.array(Step).min(1), why: z.string().optional().describe("What the user asked for, in their words (shown when a step needs them)"), snapshot: z.boolean().optional().describe('Return a fresh snapshot after') }))
     .mutation(async ({ ctx, input }) => {

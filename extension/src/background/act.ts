@@ -220,7 +220,9 @@ async function readFiles(paths: string[]) {
 }
 
 async function settle(ctx: ActContext) {
-  await sleep(120);
+  // A moment for a navigation or a request to start; the rest only while the page is asking for something.
+  await sleep(30);
+  for (let i = 0; i < 3 && S.net.get(ctx.tabId)?.inflight.size; i++) await sleep(30);
   const tab = await ext.tabs.get(ctx.tabId).catch(() => null);
   if (tab?.status === 'loading') await waitLoad(ctx.tabId, 15000);
 }
@@ -260,12 +262,13 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
       // The pointer goes to what scrolls, as a person's hand on the wheel would.
       const where = await content<{ x: number; y: number }>(ctx.tabId, 0, 'scrollPoint', hasTarget(step) && !step.ref?.includes(':') ? { target: { ref: step.ref, selector: step.selector, text: step.text } } : {}).catch(() => null);
       if (where) await cursorTo(ctx, where.x, where.y, { label: step.direction ? `Scrolling ${step.direction}` : 'Scrolling into view' });
+      const away = !(await ext.tabs.get(ctx.tabId).catch(() => null))?.active;
       if (hasTarget(step)) {
         const loc = await locate(ctx, step, 'scroll', true);
-        const note = await content<string>(ctx.tabId, loc.frameId, 'scroll', { target: loc.target, direction: step.direction, amount: step.amount });
+        const note = await content<string>(ctx.tabId, loc.frameId, 'scroll', { target: loc.target, direction: step.direction, amount: step.amount, away });
         return ok(note);
       }
-      return ok(await content<string>(ctx.tabId, 0, 'scroll', { direction: step.direction, amount: step.amount }));
+      return ok(await content<string>(ctx.tabId, 0, 'scroll', { direction: step.direction, amount: step.amount, away }));
     }
     case 'fill': {
       const notes: string[] = [];

@@ -3,6 +3,8 @@
 // (hooks.ts) what to do through synchronous DOM events; with no answer it
 // behaves exactly like the original.
 
+import { logText } from './content/format.ts';
+
 (() => {
   const w = window as any;
   if (w.__sutradharHooked) return;
@@ -48,15 +50,10 @@
       return original.call(this);
     };
   }
-  const fmt = (args: unknown[]) => args.map((a) => {
-    if (typeof a === 'string') return a;
-    if (a instanceof Error) return `${a.name}: ${a.message}`;
-    try { return JSON.stringify(a); } catch { return String(a); }
-  }).join(' ');
   for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
     const original = console[level];
     console[level] = function (...args: unknown[]) {
-      try { ask({ type: 'console', level, text: fmt(args).slice(0, 2000) }); } catch { /* */ }
+      try { ask({ type: 'console', level, text: logText(args) }); } catch { /* */ }
       return original.apply(console, args);
     };
   }

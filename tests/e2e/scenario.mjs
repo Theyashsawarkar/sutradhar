@@ -237,6 +237,20 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     assert.match(await page(), /count \**n1/);
   });
 
+  await only(t, 'a big page: quick steps, short snapshots, and its own logging stays quick', async () => {
+    const loaded = await c.navigate.mutate({ url: site.url + '/big.html' });
+    const ms = +/logged in (\d+)/.exec(loaded)[1];
+    assert.ok(ms < 300, `console.log of 20,000 rows took the page ${ms} ms`);
+    assert.match(await c.console_read.query({ pattern: 'rows' }), /rows \[\{"id":0,"name":"row 0"/);
+    const timed = async (steps, limit, o) => { const t0 = Date.now(); const r = await act(steps, o); assert.doesNotMatch(r, /FAILED/, r); assert.ok(Date.now() - t0 < limit, `${JSON.stringify(steps)} took ${Date.now() - t0} ms`); return r; };
+    await timed([{ do: 'hover', selector: '#hover' }], 900);
+    await timed([{ do: 'scroll', direction: 'down' }, { do: 'scroll', direction: 'up' }], 1200);
+    const r = await timed([{ do: 'click', selector: '#go' }], 1500, { snapshot: true });
+    assert.match(r, /top of the page/); assert.ok(r.length < 12000, `${r.length} characters`);
+    await timed([{ do: 'click', text: 'Far button' }], 3000);
+    assert.match((await c.find.query({ query: 'Pressed far' })), /Pressed far/);
+  });
+
   await only(t, 'send goes ahead without asking (only risky steps wait)', async () => {
     await c.navigate.mutate({ url: site.url + '/send.html' });
     const before = existsSync(sb.notifyLog) ? readFileSync(sb.notifyLog, 'utf8') : '';

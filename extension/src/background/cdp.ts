@@ -79,8 +79,25 @@ const BUTTON = { left: 'left', right: 'right', middle: 'middle' } as const;
 
 function modBits(mods: string[] = []) { return mods.reduce((m, k) => m | (MOD_BITS[k] ?? 0), 0); }
 
+/** Tabs kept drawing, and by how many at once. */
+const casts = new Map<number, number>();
+/**
+ * Runs `fn` while the tab draws. Chrome gives a background tab about one frame a second; a mouse move is answered at
+ * the next frame, and a capture waits for a new one (it hung until something else moved the page). A tiny screencast,
+ * thrown away, keeps it drawing.
+ */
+async function drawing<T>(tabId: number, fn: () => Promise<T>): Promise<T> {
+  const n = casts.get(tabId) ?? 0;
+  casts.set(tabId, n + 1);
+  if (!n) await send(tabId, 'Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16 }).catch(() => {});
+  try { return await fn(); } finally {
+    const left = casts.get(tabId)! - 1;
+    if (left) casts.set(tabId, left); else { casts.delete(tabId); await send(tabId, 'Page.stopScreencast').catch(() => {}); }
+  }
+}
+
 export async function mouseMove(tabId: number, x: number, y: number, mods: string[] = []) {
-  await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers: modBits(mods) });
+  await drawing(tabId, () => send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers: modBits(mods) }));
 }
 
 export async function click(tabId: number, x: number, y: number, button: 'left' | 'right' | 'middle' = 'left', count = 1, mods: string[] = []) {
@@ -98,14 +115,16 @@ export async function click(tabId: number, x: number, y: number, button: 'left' 
 }
 
 export async function drag(tabId: number, fx: number, fy: number, tx: number, ty: number) {
-  await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: fx, y: fy });
-  await send(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: fx, y: fy, button: 'left', clickCount: 1, buttons: 1 });
-  const steps = 12;
-  for (let i = 1; i <= steps; i++) {
-    await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: fx + ((tx - fx) * i) / steps, y: fy + ((ty - fy) * i) / steps, button: 'left', buttons: 1 });
-    await new Promise((r) => setTimeout(r, 16));
-  }
-  await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: tx, y: ty, button: 'left', clickCount: 1 });
+  await drawing(tabId, async () => {
+    await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: fx, y: fy });
+    await send(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: fx, y: fy, button: 'left', clickCount: 1, buttons: 1 });
+    const steps = 12;
+    for (let i = 1; i <= steps; i++) {
+      await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: fx + ((tx - fx) * i) / steps, y: fy + ((ty - fy) * i) / steps, button: 'left', buttons: 1 });
+      await new Promise((r) => setTimeout(r, 16));
+    }
+    await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: tx, y: ty, button: 'left', clickCount: 1 });
+  });
 }
 
 export async function press(tabId: number, chord: string) {
@@ -126,15 +145,21 @@ export async function press(tabId: number, chord: string) {
 
 export async function type(tabId: number, text: string, delay = 0) {
   if (text.length > 300 && !delay) { await send(tabId, 'Input.insertText', { text }); return; }
+  // In order, but without waiting for each answer (580 of them for 290 characters); a newline waits for what's before it.
+  await attach(tabId);
+  let sent: Promise<unknown>[] = [];
+  const key = (method: string, params: object) => { const p = send(tabId, method, params); p.catch(() => {}); sent.push(p); };
+  const landed = async () => { const all = sent; sent = []; await Promise.all(all); };
   for (const ch of text) {
-    if (ch === '\n') { await press(tabId, 'Enter'); continue; }
+    if (ch === '\n') { await landed(); await press(tabId, 'Enter'); continue; }
     let def: { key: string; code: string; keyCode: number } | undefined;
     try { def = keyDef(ch); } catch { def = undefined; }
-    if (!def || !def.code) { await send(tabId, 'Input.insertText', { text: ch }); continue; }
-    await send(tabId, 'Input.dispatchKeyEvent', { type: 'keyDown', key: ch, code: def.code, windowsVirtualKeyCode: def.keyCode, text: ch, unmodifiedText: ch });
-    await send(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key: ch, code: def.code, windowsVirtualKeyCode: def.keyCode });
-    if (delay) await new Promise((r) => setTimeout(r, delay));
+    if (!def || !def.code) { key('Input.insertText', { text: ch }); continue; }
+    key('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, code: def.code, windowsVirtualKeyCode: def.keyCode, text: ch, unmodifiedText: ch });
+    key('Input.dispatchKeyEvent', { type: 'keyUp', key: ch, code: def.code, windowsVirtualKeyCode: def.keyCode });
+    if (delay) { await landed(); await new Promise((r) => setTimeout(r, delay)); }
   }
+  await landed();
 }
 
 export async function screenshot(tabId: number, opts: { full?: boolean; clip?: { x: number; y: number; width: number; height: number }; format: 'png' | 'jpeg'; quality?: number; maxWidth?: number }) {
@@ -145,18 +170,13 @@ export async function screenshot(tabId: number, opts: { full?: boolean; clip?: {
     clip = { x: 0, y: 0, width: Math.min(cs.width, 4000), height: Math.min(cs.height, 16000), scale: 1 };
   }
   if (clip && opts.maxWidth && clip.width > opts.maxWidth) clip.scale = opts.maxWidth / clip.width;
-  // Chrome draws no new frame for a background tab, and a capture waits for one: it hung until something
-  // else moved the page. A screencast (tiny, thrown away) keeps the tab drawing while it runs.
-  await send(tabId, 'Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16 }).catch(() => {});
-  try {
+  return drawing(tabId, async () => {
     const r = await send(tabId, 'Page.captureScreenshot', {
       format: opts.format, quality: opts.format === 'jpeg' ? opts.quality ?? 80 : undefined,
       clip, captureBeyondViewport: !!opts.full,
     });
     return r.data as string;
-  } finally {
-    await send(tabId, 'Page.stopScreencast').catch(() => {});
-  }
+  });
 }
 
 export async function printPdf(tabId: number) {

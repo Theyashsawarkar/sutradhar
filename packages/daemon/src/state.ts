@@ -1,6 +1,6 @@
 // The daemon's memory: connected browsers, agent sessions, waiting gates.
 
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, fstatSync, mkdirSync, openSync, readSync, renameSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { TRPCClient } from '@trpc/client';
 import type { BrowserRouter } from '../../../extension/src/background/router.ts';
@@ -100,8 +100,15 @@ export const D = {
   tag: Math.floor(Date.now() / 1000 - 1_735_689_600).toString(36),
 };
 
+const LOG_MAX = 5_000_000;
+let written = 0;
+/** One old log is kept beside the new one. */
+function rotate() { try { if (statSync(logFile()).size > LOG_MAX) renameSync(logFile(), logFile() + '.1'); } catch { /* none yet */ } }
+try { chmodSync(dirname(logFile()), 0o700); chmodSync(logFile(), 0o600); } catch { /* none yet: made so below */ }
+
 export function log(entry: Record<string, unknown>) {
   try {
+    if (written++ % 1000 === 0) rotate();
     mkdirSync(dirname(logFile()), { recursive: true, mode: 0o700 });
     appendFileSync(logFile(), JSON.stringify({ time: new Date().toISOString(), ...entry }) + '\n', { mode: 0o600 });
   } catch { /* logging never breaks an action */ }
@@ -109,7 +116,11 @@ export function log(entry: Record<string, unknown>) {
 
 export function readLog(limit = 50, session?: string): any[] {
   try {
-    const lines = readFileSync(logFile(), 'utf8').trim().split('\n');
+    // The end of it is enough: a line cut in half at the start doesn't parse and is skipped.
+    const fd = openSync(logFile(), 'r');
+    let tail: Buffer;
+    try { const { size } = fstatSync(fd); tail = Buffer.alloc(Math.min(size, 1_000_000)); readSync(fd, tail, 0, tail.length, size - tail.length); } finally { closeSync(fd); }
+    const lines = tail.toString('utf8').trim().split('\n');
     const out: any[] = [];
     for (let i = lines.length - 1; i >= 0 && out.length < limit; i--) {
       try { const e = JSON.parse(lines[i]); if (!session || e.session === session) out.push(e); } catch { /* */ }

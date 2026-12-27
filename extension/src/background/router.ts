@@ -7,7 +7,7 @@ import { Step } from '../../../packages/protocol/src/schemas.ts';
 import { act, showActing } from './act.ts';
 import { rules, setRules } from './netrules.ts';
 import * as cdp from './cdp.ts';
-import { content, ext, frames, isGecko, S, sleep, splitRef, waitLoad, type NetEntry } from './state.ts';
+import { content, ext, frames, isGecko, navs, S, sleep, splitRef, waitLoad, type NetEntry } from './state.ts';
 
 const t = initTRPC.create({ isServer: true, allowOutsideOfServer: true });
 const p = t.procedure;
@@ -146,6 +146,7 @@ export const browserRouter = t.router({
     }),
     navigate: p.input(z.object({ tab: z.number(), url: z.string().optional(), action: z.enum(['back', 'forward', 'reload']).optional(), timeout: z.number().optional() }))
       .mutation(async ({ input }) => {
+        const since = navs.get(input.tab) ?? 0;
         if (input.action === 'back') await ext.tabs.goBack(input.tab);
         else if (input.action === 'forward') await ext.tabs.goForward(input.tab);
         else if (input.action === 'reload') await ext.tabs.reload(input.tab);
@@ -153,8 +154,7 @@ export const browserRouter = t.router({
           try { await content(input.tab, 0, 'caption', { text: `Opening ${new URL(input.url).hostname}`, ms: 3000 }); } catch { /* blank or browser page */ }
           await ext.tabs.update(input.tab, { url: input.url });
         }
-        await sleep(100);
-        return tabInfo(await waitLoad(input.tab, input.timeout ?? 20000));
+        return tabInfo(await waitLoad(input.tab, input.timeout ?? 20000, since));
       }),
   }),
 

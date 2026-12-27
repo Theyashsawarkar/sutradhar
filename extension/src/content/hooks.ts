@@ -3,6 +3,8 @@
 // (an extension can't press a native dialog's buttons), so they are answered
 // here and reported; outside agent tabs they pass through untouched.
 
+import { logText } from './format.ts';
+
 export interface DialogRecord { kind: string; message: string; answer: string; time: number; url: string }
 export interface ConsoleRecord { level: string; text: string; time: number; url: string }
 
@@ -46,14 +48,6 @@ export function answerDialog(kind: string, message: string, def?: string): { han
 export function recordConsole(level: string, text: string) {
   state.console.push({ level, text: text.slice(0, 2000), time: Date.now(), url: location.href });
   if (state.console.length > 500) state.console.shift();
-}
-
-function fmt(args: unknown[]) {
-  return args.map((a) => {
-    if (typeof a === 'string') return a;
-    if (a instanceof Error) return `${a.name}: ${a.message}`;
-    try { return JSON.stringify(a); } catch { return String(a); }
-  }).join(' ');
 }
 
 /** Chrome: talk to main-world.ts through synchronous DOM events. */
@@ -103,10 +97,12 @@ export function hookFirefoxPage() {
   for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
     const original = c[level];
     exportFunction(function (...args: unknown[]) {
-      try { recordConsole(level, fmt(args)); } catch { /* */ }
-      // The page's console must get a page-owned array, or it can't read it.
-      const cloneInto = (globalThis as any).cloneInto;
-      return original.apply(c, cloneInto(args, w, { cloneFunctions: true, wrapReflectors: true }));
+      try { recordConsole(level, logText(args)); } catch { /* */ }
+      // The page's console must get a page-owned array, or it can't read it; what's in it is the page's own already
+      // (cloning it froze pages that log big objects).
+      const list = new w.Array();
+      for (const x of args) list.push(x);
+      return original.apply(c, list);
     }, c, { defineAs: level });
   }
   return true;

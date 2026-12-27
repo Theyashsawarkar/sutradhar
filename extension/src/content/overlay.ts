@@ -484,21 +484,29 @@ export async function moveCursor(x: number, y: number, opts: { click?: boolean; 
   if (opts.rect) {
     Object.assign(ringEl!.style, { left: `${opts.rect.x - 3}px`, top: `${opts.rect.y - 3}px`, width: `${opts.rect.width + 6}px`, height: `${opts.rect.height + 6}px`, opacity: '1' });
   } else ringEl!.style.opacity = '0';
-  if (opts.away) { setShape(shapeAt(x, y)); return; }
+  if (opts.away) {
+    setShape(shapeAt(x, y));
+    if (opts.click) ripple(x, y);   // for a recording: nobody waits for it
+    return;
+  }
   // The shape changes as it arrives, like a real pointer crossing onto a link.
   setTimeout(() => setShape(shapeAt(x, y)), Math.max(0, ms - 90));
   await new Promise((r) => setTimeout(r, ms + 50));
   if (opts.click) {
     cursorEl!.classList.add('press');
-    const ripple = document.createElement('div');
-    ripple.className = 'ripple';
-    ripple.style.left = `${x}px`;
-    ripple.style.top = `${y}px`;
-    cursorRoot!.appendChild(ripple);
-    setTimeout(() => ripple.remove(), 650);
+    ripple(x, y);
     await new Promise((r) => setTimeout(r, 110));
     cursorEl!.classList.remove('press');
   }
+}
+
+function ripple(x: number, y: number) {
+  const r = document.createElement('div');
+  r.className = 'ripple';
+  r.style.left = `${x}px`;
+  r.style.top = `${y}px`;
+  cursorRoot!.appendChild(r);
+  setTimeout(() => r.remove(), 650);
 }
 
 /** Where the pointer is now (kept by the background across page loads). */
