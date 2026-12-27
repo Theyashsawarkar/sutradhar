@@ -4,6 +4,7 @@
 // middle of a call) can be made to happen on purpose.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { initTRPC } from '@trpc/server';
@@ -12,6 +13,8 @@ import { createPeer } from '../../packages/protocol/src/rpc.ts';
 import { createLineReader } from '../../packages/protocol/src/framing.ts';
 import { sandbox, startDaemon, until } from './harness.mjs';
 
+// a 2x2 picture
+const JPEG = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=2x2', '-frames:v', '1', '-f', 'mjpeg', '-']).toString('base64');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const open = (sb) => new Promise((ok, no) => { const s = createConnection(sb.env.SUTRADHAR_SOCKET); s.once('connect', () => ok(s)); s.once('error', no); });
 const wire = (sock, peer) => { sock.setEncoding('utf8'); sock.on('data', createLineReader((l) => peer.handle(JSON.parse(l)))); sock.on('close', () => peer.close('gone')); sock.on('error', () => {}); };
@@ -41,7 +44,7 @@ async function browser(sb, { kind = 'zen', pid = 100, start = '1', tabs = [[12, 
       console: p.input(any).query(async () => { while (st.hang && !st.gone) await sleep(20); return []; }),
       snapshot: p.input(any).query(async () => { while (st.hang && !st.gone) await sleep(20); return { text: '' }; }),
       find: p.input(any).query(() => [{ ref: 'e7', what: 'button' }]),
-      screenshot: p.input(any).query(() => ({ data: '', mime: 'image/png' })),
+      screenshot: p.input(any).query(({ input }) => { info(input.tab); return { data: JPEG, mime: 'image/jpeg' }; }),
     }),
     ui: t.router({ clearCards: p.input(any).mutation(({ input }) => { st.openCards = input.open; return true; }), show: p.input(any).mutation(() => true), stop: p.mutation(() => true), paused: p.input(any).mutation(({ input }) => { st.paused = input.paused; return true; }), acting: p.input(any).mutation(({ input }) => { st.glow = input.on; return true; }) }),
     data: t.router({ history: p.input(any).query(async () => { while (st.hang && !st.gone) await sleep(20); return []; }), cookies: p.input(any).query(() => [{ name: 'sid', value: 'secret' }]) }),
@@ -381,4 +384,14 @@ test('a clipboard that cannot be set says so, and takes nobody down', async (t) 
   await browser(sb); const a = await agent(sb);
   await assert.rejects(a.c.clipboard.mutate({ action: 'set', text: 'x'.repeat(1_000_000) }), /wasn't set/);
   await a.c.tabs.query({});   // the daemon is still there
+});
+
+test('a recording outlives its tab: Stop still saves it', async (t) => {
+  const { sb } = await setup(t);
+  const zen = await browser(sb), a = await agent(sb), tab = await a.open('https://a.example/');
+  await a.c.record.mutate({ action: 'start', tab, format: 'gif' }); await sleep(1300);
+  await a.c.tab_close.mutate({ tab }); await zen.hub.event.mutate({ kind: 'tab-removed', tab: 13, data: {} });
+  await sleep(700); await a.open('https://b.example/');
+  const said = await a.c.record.mutate({ action: 'stop', path: `${sb.dir}/out.gif` });
+  assert.match(said, /saved/); assert.equal(readFileSync(`${sb.dir}/out.gif`).subarray(0, 3).toString(), 'GIF');
 });

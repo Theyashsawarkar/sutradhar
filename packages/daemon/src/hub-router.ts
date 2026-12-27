@@ -16,7 +16,7 @@ import { nameFor } from './names.ts';
 import { within } from './scope.ts';
 import { dropRun, forgetTab, runOfTab } from './tabs.ts';
 import { stopHolds, handback, pause, resume, stopAll, takeover } from './control.ts';
-import { dropRecording, recorder, startRecording, stopRecording, workingTab } from './record.ts';
+import { recorder, startRecording, stopRecording, workingTab } from './record.ts';
 import type { BrowserRouter, PageGeometry } from '../../../extension/src/background/router.ts';
 import type { TRPCClient } from '@trpc/client';
 
@@ -75,7 +75,7 @@ export const hubRouter = t.router({
     }
     if (input.kind === 'tab-removed' && input.tab !== undefined) {
       settleFor({ tab: input.tab });
-      if (recorder.current?.tab === input.tab) dropRecording();
+      if (recorder.current?.tab === input.tab) clearInterval(recorder.current.timer);   // no more frames; what there is stays for Stop to save
       for (const s of D.sessions.values()) { s.tabs.delete(input.tab); s.lent.delete(input.tab); if (s.tab === input.tab) s.tab = undefined; }
       forgetTab(input.tab);
     }

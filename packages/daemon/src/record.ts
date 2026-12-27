@@ -41,7 +41,7 @@ export function startRecording(b: BrowserConn, tab: number, format: 'gif' | 'web
   return rec;
 }
 
-/** Ends one nobody will ask for any more (its tab, or the daemon, is gone), and what it kept. */
+/** The daemon ends: so does this, and what it kept. */
 export function dropRecording() {
   const rec = recorder.current;
   if (!rec) return;

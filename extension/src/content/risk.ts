@@ -22,7 +22,7 @@ export const DEFAULT_RISK: RiskConfig = {
     'bankofbaroda.in', 'yesbank.in', 'idfcfirstbank.com', 'indusind.com', 'recaptcha.net', 'hcaptcha.com',
     'challenges.cloudflare.com', 'arkoselabs.com', 'funcaptcha.com',
   ],
-  handoffWords: String.raw`\b(pay(?![ -]?(slip|stub|day|roll|check|cheque|phone|gap|rise|scale|attention)s?\b)( now| securely)?|buy( now)?|place (your )?order|complete (purchase|order|payment)|confirm (payment|purchase|order|and pay)|proceed to pay(ment)?|make payment|purchase|checkout|transfer( money| funds)?|send money|withdraw|donate|subscribe( now)?|start (free )?trial|upgrade( now)?|delete (my |your )?account|close (my |your )?account|deactivate account|i'?m not a robot|verify you are human)\b`,
+  handoffWords: String.raw`\b(pay(?![ -]?(slip|stub|day|roll|check|cheque|gap|rise|scale|attention)s?\b)( now| securely)?|buy( now)?|place (your )?order|complete (purchase|order|payment)|confirm (payment|purchase|order|and pay)|proceed to pay(ment)?|make payment|purchase|checkout|transfer( money| funds)?|send money|withdraw|donate|subscribe( now)?|start (free )?trial|upgrade( now)?|delete (my |your )?account|close (my |your )?account|deactivate account|i'?m not a robot|verify you are human)\b`,
   approveWords: String.raw`\b(send|publish|post|tweet|reply( all)?|comment|delete|remove|discard|archive|merge|deploy|submit (application|review)|apply( now)?|accept|agree|sign up|register|unsubscribe|book( now)?|reserve|confirm|share|invite|cancel (order|subscription|booking))\b`,
 };
 
@@ -54,7 +54,7 @@ export function stepRisk(kind: string, el: Element | undefined, cfg: RiskConfig)
     let found: Risk = { level: 'none', what };
     const things = pressedThings(el);
     // A component's own button may have no words: then its host's label is what the user is told it is.
-    if (things.length && !things.some((x) => wordsOf(x.target).length)) for (let host = (el.getRootNode() as ShadowRoot).host; host; host = (host.getRootNode() as ShadowRoot).host) {
+    if (things.length && !things.some((x) => wordsOf(x.target).names.length)) for (let host = (el.getRootNode() as ShadowRoot).host; host; host = (host.getRootNode() as ShadowRoot).host) {
       const label = host.getAttribute('aria-label') ?? '';
       if (saysSo(label, 'control', cfg.handoffWords)) return { level: 'handoff', reason: `"${label.slice(0, 60)}" moves money, buys something or removes an account`, what: describe(host) };
       if (label) break;
@@ -62,8 +62,9 @@ export function stepRisk(kind: string, el: Element | undefined, cfg: RiskConfig)
     for (const { target, how } of things) {
       const what = describe(target);   // the button, whichever part of it was hit
       // Both what a screen reader is told and what is shown: a label may say one and mean the other.
-      const names = wordsOf(target).map((n) => n.toLowerCase());
-      const pays = names.find((n) => saysSo(n, how, cfg.handoffWords));
+      const words = wordsOf(target), names = words.names.map((n) => n.toLowerCase());
+      // As a whole by the rule for what it is, and any part of it that says nothing else ("… Place order").
+      const pays = names.find((n) => saysSo(n, how, cfg.handoffWords)) ?? words.parts.find((n) => saysSo(n, 'text', cfg.handoffWords));
       if (pays) return { level: 'handoff', reason: `"${pays.slice(0, 60)}" moves money, buys something or removes an account`, what };
       // A submit inside a form holding card/OTP fields with something in them.
       const form = (target as HTMLButtonElement).form ?? closestAround(target, 'form');
@@ -83,11 +84,12 @@ export function stepRisk(kind: string, el: Element | undefined, cfg: RiskConfig)
   return { level: 'none', what };
 }
 
-/** What a key is about to do: write, press what has the focus, or (Enter in a field) submit its form. */
-export type KeyKind = 'text' | 'space' | 'enter';
+/** What a key is about to do: write, press what has the focus, (Enter in a field) submit its form, or (arrows, End) move a slider. */
+export type KeyKind = 'text' | 'space' | 'enter' | 'move';
 
 /** Risk of a key arriving at `el`. Enter in a form's field presses its submit button, so that is what's judged. */
 export function keyRisk(key: KeyKind, el: Element | undefined, cfg: RiskConfig): Risk {
+  if (key === 'move') return el?.matches('input[type=range], [role~=slider]') ? stepRisk('click', el, cfg) : { level: 'none' };
   if (!el) return pageRisk(cfg);
   const writes = stepRisk('type', el, cfg);
   if (writes.level === 'handoff' || key === 'text') return writes;

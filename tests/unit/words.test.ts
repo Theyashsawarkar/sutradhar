@@ -14,6 +14,7 @@ describe('when a name says "pay"', () => {
     ['Buy milk', true, true, false],
     ['Pay slip for November', false, false, false],
     ['Your payslip', false, false, false],
+    ['Pay phone bill', true, true, false],
     ['pay rent on friday', true, true, false],
     ['Did you buy it?', true, true, false],
     ['Blue shoes in all sizes, buy now and pay later, free returns for thirty days', true, false, false],

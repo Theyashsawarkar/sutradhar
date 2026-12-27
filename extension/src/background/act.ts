@@ -147,12 +147,14 @@ async function checkpoint(ctx: ActContext, at: Reach, keys?: KeyKind[]): Promise
 }
 
 /** Keys that move around or do nothing by themselves, and those that only edit text. */
-const HARMLESS_KEY = /^(esc|escape|tab|arrow\w+|up|down|left|right|home|end|page_?up|page_?down|f\d+|shift|control|ctrl|alt|meta)$/i;
+const HARMLESS_KEY = /^(esc|escape|tab|f\d+|shift|control|ctrl|alt|meta)$/i;
+const MOVING_KEY = /^(arrow\w+|up|down|left|right|home|end|page_?up|page_?down)$/i;
 const EDITING_KEY = /^(backspace|delete|del|insert|.)$/iu;
 /** What a key may do where it lands. A name nobody here knows may be any of them. (Spaces around it are ignored when it's pressed.) */
 function keyKinds(chord: string): KeyKind[] {
   const c = chord.trim(), key = !c ? ' ' : c.endsWith('+') ? '+' : c.split('+').at(-1)!.trim();
   if (HARMLESS_KEY.test(key)) return [];
+  if (MOVING_KEY.test(key)) return ['move'];   // harmless too, but for a slider ("slide to pay")
   if (/^(enter|return)$/i.test(key)) return ['enter'];
   if (/^(space| )$/i.test(key)) return ['space'];
   return EDITING_KEY.test(key) ? ['text'] : ['text', 'space', 'enter'];
@@ -336,7 +338,7 @@ async function typeInto(ctx: ActContext, loc: Located, value: string, clear?: bo
   await point(ctx, loc, true, `Typing into ${short(loc.p.what)}`);
   if (BY_VALUE.test(loc.p.inputType ?? '')) {
     // Typed key by key these take another order of the parts, or nothing: the value is put in as it is.
-    await checkpoint(ctx, { frameId: loc.frameId, target: loc.target }, ['text']);
+    await checkpoint(ctx, { frameId: loc.frameId, target: loc.target }, loc.p.inputType === 'range' ? ['move'] : ['text']);
     await content(ctx.tabId, loc.frameId, 'setValue', { target: loc.target, value });
     return;
   }

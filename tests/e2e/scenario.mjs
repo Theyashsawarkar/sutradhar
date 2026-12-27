@@ -294,8 +294,10 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     await never([{ do: 'focus', selector: '.pay' }, { do: 'type', selector: '#off', value: ' ', force: true }], 'a space typed at a field that is off');
     await never([{ do: 'click', selector: '#twice', count: 2 }], 'a button that turns into Pay between two clicks');
     await never([{ do: 'press', selector: '#note', keys: 'Enter' }], 'a card form whose card field only its label names');
-    for (const id of ['d1', 'd2', 's3', 'd4', 'd5', 'i6', 'd7', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'm1', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'deep', 'm12', 'm13', 'm14', 'm15']) assert.match(await never([{ do: 'click', selector: `#${id}` }], `a button that isn't a <button> (${id})`), /handoff-declined/);
+    for (const id of ['d1', 'd2', 's3', 'd4', 'd5', 'i6', 'd7', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'm1', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'deep', 'm12', 'm13', 'm14', 'm15', 'n1', 'n2', 'n3']) assert.match(await never([{ do: 'click', selector: `#${id}` }], `a button that isn't a <button> (${id})`), /handoff-declined/);
     await never([{ do: 'focus', selector: '#d2' }, { do: 'press', keys: 'Enter' }], 'Enter on one');
+    assert.match(await never([{ do: 'type', selector: '#m7', value: '9' }], 'a pay slider set by value'), /handoff-declined/);
+    assert.match(await never([{ do: 'focus', selector: '#m7' }, { do: 'press', keys: 'End' }], 'or by key'), /handoff-declined/);
     await c.navigate.mutate({ url: site.url + '/pay-tricks.html' });
     const inner = await c.snapshot.query({}), at = inner.indexOf('Pay now', inner.indexOf('Continue')); assert.ok(at > 0);
     for (const ref of [...inner.matchAll(/button \[ref=(e\d+)\]/g)].map((m) => m[1])) assert.match(await act([{ do: 'click', ref }]), /handoff-declined/, `a component's nameless button by its ref (${ref})`);
