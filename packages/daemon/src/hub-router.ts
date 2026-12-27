@@ -3,7 +3,7 @@
 
 import { readFileSync, statSync } from 'node:fs';
 import { basename, extname } from 'node:path';
-import { handoffSteps, onlyTheSite } from './steps.ts';
+import { handoffSteps, handoffTitle } from './steps.ts';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { Hello } from '../../protocol/src/schemas.ts';
@@ -173,15 +173,6 @@ export const hubRouter = t.router({
 });
 
 export type HubRouter = typeof hubRouter;
-
-function handoffTitle(reason: string, step: string) {
-  if (onlyTheSite(reason)) return step === 'click' ? 'Press this yourself: it’s a payment company’s site' : `Do this ${step} yourself: it’s a payment company’s site`;
-  if (/password|card|one-time|otp/i.test(reason)) return 'Fill in this field yourself';
-  if (/payment|bank|money|buys|order/i.test(reason)) return 'Complete the payment yourself';
-  if (/captcha/i.test(reason)) return 'Solve the CAPTCHA';
-  if (/account/i.test(reason)) return 'Confirm this account change yourself';
-  return `Do this ${step} yourself`;
-}
 
 /** One OS-level action in a tab's window; coordinates are the page's viewport pixels. */
 export async function osAct(browserId: string, tab: number, a: { /** From the os_input tool: whose, for the page's own check (a page step has passed it already). */ agent?: { session: string; why?: string }; noFocus?: boolean; action: string; x?: number; y?: number; x2?: number; y2?: number; button?: string; count?: number; keys?: string; text?: string; direction?: 'up' | 'down'; relative?: 'viewport' | 'window' | 'screen' }): Promise<string> {
