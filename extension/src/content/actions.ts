@@ -267,8 +267,14 @@ export function synthClear(el: Element) {
 export async function synthType(el: Element, text: string, delay = 0, at: 'start' | 'end' = 'end') {
   if (at === 'start') focusStart(el); else focusEnd(el);
   const rich = (el as HTMLElement).isContentEditable;
-  let sinceYield = 0;
+  let sinceYield = 0, n = 0;
   for (const ch of text) {
+    if (!el.isConnected) {
+      // Drawn anew while being typed into (a search box that becomes the real one): on in the one that took its place.
+      const now = deepActive();
+      if (!now || !isEditable(now) || isSecretField(now)) throw new Error(`the field went away after ${n} of ${text.length} characters`);
+      el = now;
+    }
     if (ch === '\n') {
       if (rich) await catchUp();
       synthKey(el, 'Enter');
@@ -277,7 +283,8 @@ export async function synthType(el: Element, text: string, delay = 0, at: 'start
     }
     if (rich && ++sinceYield >= 40) { sinceYield = 0; await yieldTask(); }
     key(el, 'keydown', ch); key(el, 'keypress', ch);
-    insert(el, ch);
+    try { insert(el, ch); } catch (e) { throw new Error(`${(e as Error).message}: ${n} of ${text.length} characters were typed; look before you type the rest`); }
+    n++;
     key(el, 'keyup', ch);
     // A pace the user can follow in a visible tab; none in a hidden one, where timers are throttled to ~1/s.
     if (delay && !document.hidden) await sleep(delay);
@@ -289,15 +296,17 @@ function insert(el: Element, ch: string) {
   // execCommand inserts like real typing: beforeinput/input fire and frameworks see it.
   // The browser writes where the focus is, which isn't here when this can't take it (a field that is off).
   const at = deepActive(), here = !!at && (at === el || at.contains(el) || el.contains(at));
-  if (!here || !document.execCommand('insertText', false, ch)) {
-    const i = el as HTMLInputElement;
-    if (el.localName === 'input' || el.localName === 'textarea') {
-      const start = i.selectionStart ?? i.value.length, end = i.selectionEnd ?? i.value.length;
-      nativeSetter(el)?.call(el, i.value.slice(0, start) + ch + i.value.slice(end));
-      try { i.setSelectionRange(start + 1, start + 1); } catch { /* */ }
-    } else (el as HTMLElement).textContent += ch;
-    el.dispatchEvent(new W.InputEvent('input', pageObj({ bubbles: true, data: ch, inputType: 'insertText' })));
+  if (here && document.execCommand('insertText', false, ch)) return;
+  if (el.localName === 'input' || el.localName === 'textarea') {
+    const i = el as HTMLInputElement, start = i.selectionStart ?? i.value.length, end = i.selectionEnd ?? i.value.length;
+    nativeSetter(el)?.call(el, i.value.slice(0, start) + ch + i.value.slice(end));
+    try { i.setSelectionRange(start + 1, start + 1); } catch { /* */ }
+  } else {
+    // An editor's content is more than its text: written as text, a draft would lose its formatting.
+    if (el.textContent || el.childElementCount) throw new Error('the page moved the focus out of the editor');
+    (el as HTMLElement).textContent = ch;
   }
+  el.dispatchEvent(new W.InputEvent('input', pageObj({ bubbles: true, data: ch, inputType: 'insertText' })));
 }
 
 function key(el: Element, type: string, k: string, code?: string, mods: string[] = []) {

@@ -2,7 +2,7 @@
 // or something only the user may do (pay, type a password, solve a CAPTCHA)?
 // Checked in the page for every step, whatever the agent asked for.
 
-import { describe, isSecretField, looksClickable, nameOf, roleOf, SECRET_HINT, shownText } from './dom.ts';
+import { around, closestAround, describe, isSecretField, looksClickable, nameOf, roleOf, SECRET_HINT, shadowOf, wordsOf } from './dom.ts';
 
 export interface RiskConfig {
   /** Hosts where every action is the user's (payment gateways, banks). */
@@ -52,14 +52,19 @@ export function stepRisk(kind: string, el: Element | undefined, cfg: RiskConfig)
 
   if (kind === 'click' || kind === 'check' || kind === 'select' || kind === 'press' || kind === 'drag') {
     let found: Risk = { level: 'none', what };
+    // A component's own button may have no name: its host's label is what the user is told it is.
+    for (let host = (el.getRootNode() as ShadowRoot).host; host; host = (host.getRootNode() as ShadowRoot).host) {
+      const label = host.getAttribute('aria-label') ?? '';
+      if (saysSo(label, 'control', cfg.handoffWords)) return { level: 'handoff', reason: `"${label.slice(0, 60)}" moves money, buys something or removes an account`, what: describe(host) };
+    }
     for (const { target, how } of pressedThings(el)) {
       const what = describe(target);   // the button, whichever part of it was hit
       // Both what a screen reader is told and what is shown: a label may say one and mean the other.
-      const names = [...new Set([nameOf(target), shownText(target)].map((n) => n.toLowerCase()).filter(Boolean))];
+      const names = wordsOf(target).map((n) => n.toLowerCase());
       const pays = names.find((n) => saysSo(n, how, cfg.handoffWords));
       if (pays) return { level: 'handoff', reason: `"${pays.slice(0, 60)}" moves money, buys something or removes an account`, what };
       // A submit inside a form holding card/OTP fields with something in them.
-      const form = (target as HTMLButtonElement).form ?? target.closest('form');
+      const form = (target as HTMLButtonElement).form ?? closestAround(target, 'form');
       if (form && isSubmit(target) && formHasPayment(form)) return { level: 'handoff', reason: 'this form holds card or payment details', what };
       const sends = kind === 'click' && how !== 'text' && names.find((n) => saysSo(n, how, cfg.approveWords));
       if (sends) found = { level: 'approve', reason: `"${sends.slice(0, 60)}" sends, publishes or deletes something`, what };
@@ -97,7 +102,7 @@ export function keyRisk(key: KeyKind, el: Element | undefined, cfg: RiskConfig):
 }
 
 /** Things that are pressed. (Not a text field or a drop-down: a click there only opens it.) */
-const CONTROL = 'button, a[href], [role=button], [role=link], [role=menuitem], [role=option], [role=tab], [role=switch], [role=checkbox], input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio], summary, label';
+const CONTROL = 'button, a[href], area[href], [role=button], [role=link], [role^=menuitem], [role=option], [role=tab], [role=switch], [role=checkbox], [role=radio], [role=treeitem], [role=slider], input[type=range], input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio], summary, label';
 
 /** How sure it is that something is a button: a real control; built to be clicked; or only text, whose handler can't be seen. */
 export type How = 'control' | 'clickable' | 'text';
@@ -106,10 +111,16 @@ export type How = 'control' | 'clickable' | 'text';
 function pressedThings(el: Element): { target: Element; how: How }[] {
   // Using a field or a drop-down presses nothing, whatever its label says.
   if (/^(select|textarea|optgroup)$/.test(el.localName) || (el.localName === 'input' && !el.matches(CONTROL))) return [];
-  const control = el.closest(CONTROL), out: { target: Element; how: How }[] = control ? [{ target: control, how: 'control' }] : [];
-  for (let e: Element | null = el, i = 0; e && e !== document.body && e !== control && i < 6; e = e.parentElement, i++) if (looksClickable(e)) { out.push({ target: e, how: 'clickable' }); break; }
+  const control = closestAround(el, CONTROL), out: { target: Element; how: How }[] = control ? [{ target: control, how: 'control' }] : [];
+  for (let e: Element | null = el, i = 0; e && e !== document.body && e !== control && i < 6; e = around(e), i++) if (looksClickable(e)) { out.push({ target: e, how: 'clickable' }); break; }
+  // A component's text is its own, but drawn in a slot, perhaps inside a button in there: that button is pressed too.
+  for (const slot of Array.from(shadowOf(el)?.querySelectorAll('slot') ?? []).slice(0, 8)) {
+    const inner = closestAround(slot, CONTROL);
+    if (inner && !out.some((x) => x.target === inner)) out.push({ target: inner, how: 'control' });
+  }
   const words = !control && !/^(select|textarea|input|h[1-6]|html|body)$/.test(el.localName) && !(el as HTMLElement).isContentEditable && roleOf(el) !== 'heading';
-  if (words && !out.some((x) => x.target === el)) out.push({ target: el, how: 'text' });
+  // (More than a label's worth of text is no button, and reading a whole page of it takes time.)
+  if (words && (el.textContent?.length ?? 0) <= 200 && !out.some((x) => x.target === el)) out.push({ target: el, how: 'text' });
   return out;
 }
 

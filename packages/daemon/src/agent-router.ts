@@ -136,11 +136,12 @@ function heldMs(s: Session, now = Date.now()) {
   return ms;
 }
 
-/** act: its own waits, and time for each step, on top of the limit. */
-/** The real keyboard types line by line, and looks where each lands: about half a second a line. */
-const typingMs = (text?: unknown) => (typeof text === 'string' ? (text.match(/[\t\r\n]/g)?.length ?? 0) * 1000 + text.length * 10 : 0);
-export function actLimit(steps: { do: string; ms?: number; timeout?: number; value?: unknown; trusted?: boolean }[], base = LIMIT_MS) {
-  return steps.reduce((n, x) => n + (x.ms ?? 0) + (x.timeout ?? 0) + (x.trusted ? typingMs(x.value) : 0) + 5000, base);
+/** What typing takes: a pace the user can follow in a tab they watch; the real keyboard goes line by line, with a look at each. */
+const typingMs = (text: unknown, real = false) => (typeof text === 'string' ? text.length * 15 + (real ? (text.match(/[\t\r\n]/g)?.length ?? 0) * 1000 : 0) : 0);
+
+/** act: its own waits and typing, and time for each step, on top of the limit. */
+export function actLimit(steps: { do: string; ms?: number; timeout?: number; value?: unknown; fields?: { value?: unknown }[]; trusted?: boolean }[], base = LIMIT_MS) {
+  return steps.reduce((n, x) => n + (x.ms ?? 0) + (x.timeout ?? 0) + [x, ...(x.fields ?? [])].reduce((m, f) => m + typingMs(f.value, x.trusted), 0) + 5000, base);
 }
 
 /** Runs `fn` with an AbortSignal that Stop can fire, within a time limit (0: none), and logs the call. */
@@ -565,7 +566,7 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
       await approve(s, b, tab, 'Use your mouse and keyboard', input.steps.map((x) => x.do + (x.keys ? ` ${x.keys}` : x.text ? ` "${x.text.slice(0, 30)}"` : x.x !== undefined ? ` ${x.x},${x.y}` : '')).join(', '), input.why);
       const out: string[] = [];
-      await inTurn(tab, async () => { for (const st of input.steps) out.push(await call(s, 'os_input', { tab, do: st.do }, () => osAct(b.id, tab, { ...st, action: st.do, agent: { session: s.id, why: input.why } }), LIMIT_MS + typingMs(st.text))); });
+      await inTurn(tab, async () => { for (const st of input.steps) out.push(await call(s, 'os_input', { tab, do: st.do }, () => osAct(b.id, tab, { ...st, action: st.do, agent: { session: s.id, why: input.why } }), LIMIT_MS + typingMs(st.text, true))); });
       return out.join('\n');
     }),
 

@@ -99,7 +99,7 @@ async function framesAt(tabId: number, parent: number, slot: Slot) {
   return out;
 }
 const inside = (at: { x: number; y: number }, o: Origin) => ({ x: (at.x - o.x) / o.sx, y: (at.y - o.y) / o.sy });
-const unseen = () => new Error("can't see what is there in the embedded page, so it isn't pressed; use a ref from inside the frame (f3:e7), or hand the step to the user");
+const unseen = () => new Error("can't see what is there in the embedded page, so it isn't pressed; take a snapshot first and use a ref from inside the frame (f3:e7), or hand the step to the user");
 
 // ------------------------------------------------------------------ the checkpoint
 // Every click and every key passes here right before it goes out, whatever step it came from: what it would really
@@ -205,7 +205,7 @@ async function locate(ctx: ActContext, target: any, kind: string, force?: boolea
         return { ...(await intoFrame(ctx, frameId, await content<Slot>(ctx.tabId, frameId, 'slot', { target: t }), { x: p.x, y: p.y }, kind, force)), gx, gy };
       }
       // From here on it is that element: looked for once, not again at each look.
-      return { frameId, target: (t.selector || t.text) && kind !== 'upload' ? { ref: p.ref } : t, p, gx, gy };
+      return { frameId, target: (t.selector || t.text) && kind !== 'upload' ? { ref: p.ref, else: { selector: t.selector, text: t.text } } : t, p, gx, gy };
     } catch (e) { firstErr ??= e; if (t.ref) break; }
   }
   // The main page's answer is the useful one, not an ad frame's "can't script this".

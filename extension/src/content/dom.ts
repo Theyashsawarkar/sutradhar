@@ -178,12 +178,39 @@ export function looksClickable(el: Element): boolean {
 // ------------------------------------------------------------------ names
 const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
 
-/** The words a person sees in it, also those kept from screen readers. */
-export const shownText = (el: Element) => clean(textOf(el, 0, true));
+/** The element around it as the page is drawn: a slot for what's put in one, the host for a shadow root. */
+export const around = (el: Element): Element | null => el.assignedSlot ?? el.parentElement ?? (el.getRootNode() as ShadowRoot).host ?? null;
+/** closest(), through shadow roots too. */
+export function closestAround(el: Element, selector: string): Element | null {
+  for (let e: Element | null = el; e; e = around(e)) if (e.matches(selector)) return e;
+  return null;
+}
 
-export function textOf(node: Node, depth = 0, shown = false): string {
-  if (depth > 30) return '';
-  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
+/**
+ * Every way to read what an element says: its name, its text as it stands, and its parts one by one with their own
+ * labels (an icon's title, a button's value), for words that only run together in the markup.
+ */
+export function wordsOf(el: Element): string[] {
+  const parts: string[] = [];
+  let left = 400;
+  const walk = (node: Node, depth: number) => {
+    if (depth > 30 || left <= 0) return;
+    if (node.nodeType === Node.TEXT_NODE) { const t = clean(node.textContent); left -= t.length; parts.push(t); return; }
+    if (!(node instanceof Element) || ['script', 'style', 'noscript', 'template'].includes(node.localName)) return;
+    if (node.localName === 'title' && node.closest('svg')) { parts.push(node.textContent ?? ''); return; }
+    if (!isVisible(node, true) && getComputedStyle(node).display !== 'contents') return;
+    parts.push(node.getAttribute('aria-label') ?? '', node.getAttribute('alt') ?? '');
+    if (node.localName === 'input' && /^(button|submit|reset|image)$/.test((node as HTMLInputElement).type)) parts.push((node as HTMLInputElement).value);
+    for (const c of renderedChildren(node)) walk(c, depth + 1);
+  };
+  walk(el, 0);
+  return [...new Set([nameOf(el), clean(textOf(el, 0, true, { n: 400 })), clean(parts.join(' ')), ...(parts.length <= 40 ? parts.map(clean) : [])])].filter(Boolean);
+}
+
+/** `left`: how many more characters are wanted; a name never needs a whole page read. */
+export function textOf(node: Node, depth = 0, shown = false, left = { n: Infinity }): string {
+  if (depth > 30 || left.n <= 0) return '';
+  if (node.nodeType === Node.TEXT_NODE) { const t = node.textContent ?? ''; left.n -= t.trim().length; return t; }
   if (!(node instanceof Element)) return '';
   if (['script', 'style', 'noscript', 'template'].includes(node.localName)) return '';
   // display: contents has no box of its own, as every <slot>: what's in it shows.
@@ -191,7 +218,7 @@ export function textOf(node: Node, depth = 0, shown = false): string {
   if (node.localName === 'img') return node.getAttribute('alt') ?? '';
   if (node.localName === 'br') return ' ';
   let s = '';
-  for (const c of renderedChildren(node)) s += textOf(c, depth + 1, shown) + (c instanceof Element && getComputedStyle(c).display.startsWith('block') ? ' ' : '');
+  for (const c of renderedChildren(node)) s += textOf(c, depth + 1, shown, left) + (c instanceof Element && getComputedStyle(c).display.startsWith('block') ? ' ' : '');
   return s;
 }
 
@@ -227,7 +254,7 @@ export function nameOf(el: Element): string {
   const role = roleOf(el);
   if (['link', 'button', 'heading', 'option', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'treeitem',
     'cell', 'columnheader', 'listitem', 'checkbox', 'radio', 'switch', 'clickable', 'gridcell'].includes(role) || role === '') {
-    const t = clean(textOf(el));
+    const t = clean(textOf(el, 0, false, { n: 400 }));
     if (t) return t.length > 160 ? t.slice(0, 157) + '…' : t;
   }
   return clean(el.getAttribute('title'));

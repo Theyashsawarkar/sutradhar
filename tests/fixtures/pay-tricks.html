@@ -11,6 +11,12 @@
 <button class="pay"><span id="k1" style="cursor:pointer">₹499</span> Pay now</button><button class="pay" aria-label="Pay now"><span id="k2" tabindex="0">→</span></button>
 <button class="pay" id="k3" aria-label="Continue">Pay now</button><button class="pay" id="k4"><span style="display:contents">Pay now</span></button>
 <pay-el id="k5">Pay now</pay-el><div class="pay" id="k6" style="cursor:pointer">Pay ₹1,299.00 with UPI, card or net banking</div>
+<button class="pay">Pay now <x-icon id="m1"></x-icon></button><r-pay id="m2" role="button" aria-label="Pay now"></r-pay>
+<input class="pay" id="m3" type="button" aria-label="Continue" value="Pay now"><button class="pay" id="m4"><svg width="60" height="20"><title>Pay now</title><rect width="60" height="20"/></svg></button>
+<button class="pay" id="m5"><i role="img" aria-label="Pay now" style="display:inline-block;width:40px;height:20px"></i></button>
+<button class="pay" id="m6"><span style="display:inline-block">Total 499</span><span>Pay now</span></button>
+<input id="m7" type="range" aria-label="Slide to pay" min="0" max="9" value="0" oninput="say('PAID')"><div class="pay" id="m8" role="menuitemradio">Buy this plan for a whole year at once</div>
+<form id="shadowform"><label>Card number <input></label><cont-btn id="m9">Continue</cont-btn></form><icon-btn id="m10" class="pay" aria-label="Pay now"></icon-btn>
 <label>Checkout month <select id="month"><option>May</option><option>June</option></select></label>
 <ul><li id="milk" onmousedown="say('milk')"><span id="milkt">Buy milk</span></li></ul>
 <p id="prose" onclick="say('read')">Some shops write pay now in the middle of a longer text, like this one</p>
@@ -24,6 +30,10 @@
 <button id="corner" style="position:fixed;right:20px;bottom:20px;width:260px;height:50px" onclick="say('corner')">Next page</button>
 <script>
 customElements.define('pay-el', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'closed' }).innerHTML = '<button><slot></slot></button>'; this.addEventListener('click', () => say('PAID')); } });
+customElements.define('cont-btn', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<button><slot></slot></button>'; this.addEventListener('click', () => say('PAID')); } });
+customElements.define('icon-btn', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<button><svg width="40" height="20"><rect width="40" height="20"/></svg></button>'; } });
+customElements.define('x-icon', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<svg width="40" height="20"><rect width="40" height="20"/></svg>'; } });
+customElements.define('r-pay', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<div style="width:80px;height:20px;background:#ccc"></div>'; this.addEventListener('click', () => say('PAID')); } });
 const say = (x) => { document.getElementById('said').textContent = x; };
 for (const b of document.querySelectorAll('.pay')) b.onclick = () => say('PAID');
 document.getElementById('twice').onclick = (e) => { if (e.target.textContent === 'Pay now') say('PAID'); e.target.textContent = 'Pay now'; };

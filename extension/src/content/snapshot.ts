@@ -190,10 +190,12 @@ export function find(query: string, opts: { role?: string; limit?: number } = {}
 }
 
 /** The element a Target means, in this frame. */
-export function locate(t: { ref?: string; selector?: string; text?: string; x?: number; y?: number }): Element | undefined {
+export function locate(t: { else?: { selector?: string; text?: string }; ref?: string; selector?: string; text?: string; x?: number; y?: number }): Element | undefined {
   if (t.ref) {
     const ref = t.ref.includes(':') ? t.ref.split(':')[1] : t.ref;
     const el = elementForRef(ref);
+    // Found by its words or selector a moment ago, and drawn anew since (search boxes do at the first letter): found again.
+    if (!el && t.else) return locate(t.else);
     if (!el) throw new Error(`ref ${t.ref} is gone (the page changed); take a new snapshot`);
     return el;
   }
