@@ -25,6 +25,9 @@ describe('handoffSteps', () => {
     }
     expect(handoffTitle('dashboard.example.com is a payment, bank or CAPTCHA page', 'click')).toBe('Press this yourself: it’s a payment or bank site');
     expect(handoffTitle('bank.example.com is a payment, bank or CAPTCHA page', 'type')).toBe('Type this yourself: it’s a payment or bank site');
+    const trick = '"pay ₹499 (captcha verified)" moves money, buys something or removes an account';
+    expect(handoffTitle(trick, 'click')).toBe('Complete the payment yourself');
+    expect(handoffSteps(trick, 'click', 'button "Pay ₹499 (CAPTCHA verified)"')[0]).toBe('Press “Pay ₹499 (CAPTCHA verified)”');
     expect(handoffTitle('"Pay now" moves money, buys something or removes an account', 'click')).toBe('Complete the payment yourself');
     expect(handoffTitle('this field takes a password, card number or one-time code', 'type')).toBe('Fill in this field yourself');
   });
