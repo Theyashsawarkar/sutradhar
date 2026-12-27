@@ -93,7 +93,8 @@ export async function content<T = any>(tabId: number, frameId: number, op: strin
   try {
     r = await ask();
   } catch (e) {
-    if (!/Receiving end|Could not establish|No matching message handler/i.test(String(e))) throw e;
+    if (!/Receiving end|Could not establish|No matching message handler|back\/forward cache|message (channel|port) closed/i.test(String(e))) throw e;
+    if (/cache|closed/.test(String(e))) await waitLoad(tabId, 5000);   // the page went while it was asked: the next one answers
     await inject(tabId);
     r = await ask();
   }
@@ -128,7 +129,11 @@ export const lastStep = new Map<number, number>();
 
 /** How often each tab's own page changed: a navigation is known to have arrived when this goes up (background.ts). */
 export const navs = new Map<number, number>();
-/** The same, counting moves within a page too (its own history): only back and forward end in those. */
+/** How often a navigation began in each tab. */
+export const begun = new Map<number, number>();
+/** What went wrong the last time a tab's page didn't load. */
+export const failures = new Map<number, string>();
+/** The same as navs, counting moves within a page too (its own history): only back and forward end in those. */
 export const moves = new Map<number, number>();
 
 /** `since`: what navs said before a navigation was asked for; the old page, still "complete", is then never taken for the new one. */

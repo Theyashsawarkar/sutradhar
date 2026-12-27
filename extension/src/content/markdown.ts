@@ -2,14 +2,17 @@
 
 import { isVisible, renderedChildren } from './dom.ts';
 
-const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg', 'canvas', 'iframe', 'button', 'select', 'input', 'textarea', 'nav', 'footer', 'aside']);
+const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg', 'canvas', 'iframe', 'button', 'select', 'input', 'textarea']);
+/** Around the main content: left out unless the whole page is asked for. */
+const AROUND = new Set(['nav', 'footer', 'aside']);
 
 export function pageMarkdown(maxChars = 100000, all = false): { markdown: string; truncated: boolean } {
   const root = all ? document.body : pickRoot();
   const out: string[] = [];
+  const skip = (n: Element) => SKIP.has(n.localName) || (!all && AROUND.has(n.localName));
   const inline = (n: Node): string => {
     if (n.nodeType === Node.TEXT_NODE) return (n.textContent ?? '').replace(/\s+/g, ' ');
-    if (!(n instanceof Element) || SKIP.has(n.localName) || !isVisible(n)) return '';
+    if (!(n instanceof Element) || skip(n) || !isVisible(n)) return '';
     const inner = () => renderedChildren(n).map(inline).join('');
     switch (n.localName) {
       case 'a': {
@@ -31,7 +34,7 @@ export function pageMarkdown(maxChars = 100000, all = false): { markdown: string
       if (t) out.push(prefix + t);
       return;
     }
-    if (!(n instanceof Element) || SKIP.has(n.localName) || !isVisible(n)) return;
+    if (!(n instanceof Element) || skip(n) || !isVisible(n)) return;
     const tag = n.localName;
     if (/^h[1-6]$/.test(tag)) { out.push('', '#'.repeat(+tag[1]) + ' ' + inline(n).trim(), ''); return; }
     if (tag === 'p' || tag === 'blockquote' || tag === 'figcaption' || tag === 'dt' || tag === 'dd') {

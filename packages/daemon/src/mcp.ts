@@ -191,7 +191,8 @@ export class SocketTransport implements Transport {
 }
 
 function format(result: unknown, untrusted: boolean) {
-  const wrap = (s: string) => (untrusted ? `<untrusted>\n${s}\n</untrusted>` : s);
+  // A page that writes our closing mark itself must not get out of the block.
+  const wrap = (s: string) => (untrusted ? `<untrusted>\n${s.replace(/<(?=\s*\/?\s*untrusted)/gi, '&lt;')}\n</untrusted>` : s);
   if (result && typeof result === 'object' && 'image' in result) {
     const r = result as { image: { mime: string; data: string }; note?: string };
     const content: any[] = [{ type: 'image', data: r.image.data, mimeType: r.image.mime }];

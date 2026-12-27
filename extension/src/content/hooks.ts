@@ -18,6 +18,8 @@ export const state = {
   /** Files an upload step is waiting to hand to the page's next file picker. */
   pendingFiles: null as { name: string; mime: string; b64: string }[] | null,
   filesTaken: false,
+  /** When the page last began to leave (a form sent, a link followed). */
+  leftAt: -Infinity,
   /** Set by actions.ts: put the pending files on this file input. */
   giveFiles: (_input: Element) => {},
 };
@@ -112,5 +114,7 @@ export function listenForErrors() {
   addEventListener('error', (e) => recordConsole('error', `${e.message} (${e.filename}:${e.lineno})`));
   addEventListener('unhandledrejection', (e) => recordConsole('error', `Unhandled rejection: ${String((e as PromiseRejectionEvent).reason)}`));
   // "Leave site?" prompts would block an agent's navigation: silence them in agent tabs.
-  addEventListener('beforeunload', (e) => { if (state.agent) e.stopImmediatePropagation(); }, { capture: true });
+  addEventListener('beforeunload', (e) => { state.leftAt = performance.now(); if (state.agent) e.stopImmediatePropagation(); }, { capture: true });
+  // A form that is being sent: the browser starts on it only later.
+  addEventListener('submit', (e) => { const f = e.target as HTMLFormElement; if (!e.defaultPrevented && /^(_self|_top|_parent)?$/.test(f.target ?? '')) state.leftAt = performance.now(); });
 }

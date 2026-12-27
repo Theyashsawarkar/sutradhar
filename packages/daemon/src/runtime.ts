@@ -18,7 +18,7 @@ const MAX_SOCKET_PATH = 107;
 export function privateDir(dir: string, create = true) {
   if (create) mkdirSync(dir, { recursive: true, mode: 0o700 });
   let st;
-  try { st = lstatSync(dir); } catch { throw new Error(`${dir} does not exist`); }
+  try { st = lstatSync(dir); } catch { throw Object.assign(new Error(`${dir} does not exist`), { code: 'ENOENT' }); }
   const uid = process.getuid?.();
   if (!st.isDirectory()) throw new Error(`${dir} is not a directory; refusing to use it`);
   if (uid !== undefined && st.uid !== uid) throw new Error(`${dir} belongs to uid ${st.uid}, not you (${uid}); refusing to use it`);

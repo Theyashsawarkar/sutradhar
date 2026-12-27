@@ -6,11 +6,11 @@ import type { Step, StepResult } from '../../../packages/protocol/src/schemas.ts
 import type { KeyKind } from '../content/risk.ts';
 import * as cdp from './cdp.ts';
 import { parseChord } from './keys.ts';
-import { content, ext, frames, hub, isGecko, S, sleep, splitRef, waitLoad } from './state.ts';
+import { begun, navs, content, ext, frames, hub, isGecko, S, sleep, splitRef, waitLoad } from './state.ts';
 
 type Prepared = {
   ref: string; x: number; y: number; what: string; risk: { level: string; reason?: string; what?: string };
-  editable: boolean; secret: boolean; tag: string; inputType?: string; checked?: boolean; draggable: boolean;
+  editable: boolean; readonly?: boolean; secret: boolean; tag: string; inputType?: string; checked?: boolean; draggable: boolean;
   disabled: boolean; covered?: string; rect: { x: number; y: number; width: number; height: number };
   href?: string; newTab?: boolean;
 };
@@ -21,6 +21,8 @@ export interface ActContext {
   tabId: number; session: string; why?: string; signal?: AbortSignal;
   /** Stop's count when this began. */
   gen?: number;
+  /** How many pages this tab had shown, and begun to load, when the step began, and when that was. */
+  navs?: number; begun?: number; t0?: number;
   /** The step under way, and what the user said yes to in it. */
   step?: Step; yes?: string;
 }
@@ -45,8 +47,8 @@ async function frameOrigin(tabId: number, frameId: number): Promise<Origin | nul
 }
 
 /** Asks a frame something small: none, when it can't be reached or takes long (a stuck ad must not hold up the page beside it). */
-const quick = <T>(tabId: number, frameId: number, op: string): Promise<T | undefined> => Promise.race([
-  ext.tabs.sendMessage(tabId, { to: 'content', op, args: {} }, { frameId }).then((r: any) => r?.value as T, () => undefined),
+export const quick = <T>(tabId: number, frameId: number, op: string, args: object = {}): Promise<T | undefined> => Promise.race([
+  ext.tabs.sendMessage(tabId, { to: 'content', op, args }, { frameId }).then((r: any) => r?.value as T, () => undefined),
   sleep(300).then(() => undefined),
 ]);
 
@@ -190,6 +192,7 @@ const PASSIVE = /^(scroll|wait|hover|move|focus)$/;
 
 async function locate(ctx: ActContext, target: any, kind: string, force?: boolean): Promise<Located> {
   const t = { ...target };
+  if (t.text !== undefined && !t.text.trim() && !t.ref && !t.selector) throw new Error('text to look for is empty');
   let order: number[];
   if (t.ref) { const s = splitRef(t.ref); order = [s.frameId]; t.ref = s.ref; }
   else if (t.x !== undefined && t.y !== undefined) order = [0];
@@ -324,8 +327,16 @@ async function clickAt(ctx: ActContext, loc: Located, step: { button?: 'left' | 
   return '';
 }
 
+const BY_VALUE = /^(date|time|datetime-local|month|week|range|color)$/;
+
 async function typeInto(ctx: ActContext, loc: Located, value: string, clear?: boolean, trusted?: boolean, at?: 'start' | 'end') {
   await point(ctx, loc, true, `Typing into ${short(loc.p.what)}`);
+  if (BY_VALUE.test(loc.p.inputType ?? '')) {
+    // Typed key by key these take another order of the parts, or nothing: the value is put in as it is.
+    await checkpoint(ctx, { frameId: loc.frameId, target: loc.target }, ['text']);
+    await content(ctx.tabId, loc.frameId, 'setValue', { target: loc.target, value });
+    return;
+  }
   const delay = await typingDelay(ctx, value.length);
   if (!isGecko) {
     await content(ctx.tabId, loc.frameId, clear ? 'selectAll' : at === 'start' ? 'focusStart' : 'focusEnd', { target: loc.target });
@@ -372,12 +383,20 @@ async function readFiles(paths: string[]) {
   return hub().readFiles.query({ paths });
 }
 
+/**
+ * After a click or a key: if it took the page elsewhere, waits for the new one, else hardly at all. A form or a link is
+ * followed only some time after the press (30 ms was too early in Chrome, and the next step then went to the old page), so
+ * the page is asked whether it's leaving; one that changed nothing and asks for nothing gets a little longer.
+ */
 async function settle(ctx: ActContext) {
-  // A moment for a navigation or a request to start; the rest only while the page is asking for something.
-  await sleep(30);
-  for (let i = 0; i < 3 && S.net.get(ctx.tabId)?.inflight.size; i++) await sleep(30);
-  const tab = await ext.tabs.get(ctx.tabId).catch(() => null);
-  if (tab?.status === 'loading') await waitLoad(ctx.tabId, 15000);
+  for (let i = 0; i < 4; i++) {
+    await sleep(30);
+    const page = await quick<{ leaving: boolean; changed: boolean }>(ctx.tabId, 0, 'since', { ms: Date.now() - ctx.t0! });
+    const tab = await ext.tabs.get(ctx.tabId).catch(() => null);
+    const gone = !page || page.leaving || tab?.status === 'loading' || (begun.get(ctx.tabId) ?? 0) > ctx.begun! || (navs.get(ctx.tabId) ?? 0) > ctx.navs!;
+    if (gone) { await waitLoad(ctx.tabId, 15000, ctx.navs).catch(() => {}); return; }
+    if (page.changed && !S.net.get(ctx.tabId)?.inflight.size) return;
+  }
 }
 
 const hasTarget = (s: any) => s.ref || s.selector || s.text || (s.x !== undefined && s.y !== undefined);
@@ -385,6 +404,7 @@ const hasTarget = (s: any) => s.ref || s.selector || s.text || (s.x !== undefine
 export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> {
   const ok = (note: string): StepResult => ({ do: step.do, ok: true, note });
   ctx.step = step; ctx.yes = undefined;
+  ctx.navs = navs.get(ctx.tabId) ?? 0; ctx.begun = begun.get(ctx.tabId) ?? 0; ctx.t0 = Date.now();
   free(ctx);
   switch (step.do) {
     case 'wait': {
@@ -435,7 +455,12 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
         try {
           const loc = await locate(ctx, target, sub.do);
           // A select's value given as a string: select it rather than type.
-          if (sub.do === 'type' && loc.p.tag === 'select') r = await runStep(ctx, { do: 'select', ...target, value: value as string });
+          const box = loc.p.tag === 'input' && /^(checkbox|radio)$/.test(loc.p.inputType ?? '');
+          if (sub.do === 'type' && box) {
+            const on = /^(true|yes|on|checked)$/i.test(value as string), off = /^(false|no|off|unchecked)$/i.test(value as string);
+            if (!on && !off) throw new Error(`${loc.p.what} is a ${loc.p.inputType}: give true or false`);
+            r = await runStep(ctx, { do: 'check', ...target, checked: on, trusted: step.trusted });
+          } else if (sub.do === 'type' && loc.p.tag === 'select') r = await runStep(ctx, { do: 'select', ...target, value: value as string });
           else r = await runStep(ctx, sub);
         } catch (e) { r = failed(sub.do, e); }
         if (!r.ok) return { ...r, do: 'fill', note: [...notes, r.note].filter(Boolean).join('; ') };
@@ -474,6 +499,7 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
   if (loc.p.covered && !(step as any).force && ['click', 'hover', 'check'].includes(step.do)) {
     throw new Error(`${what} is covered by ${loc.p.covered}; close that first, or pass force=true`);
   }
+  if (loc.p.readonly && !(step as any).force && ['type', 'clear'].includes(step.do)) throw new Error(`${what} is read-only`);
   if (loc.p.disabled && !(step as any).force && ['click', 'type', 'check', 'select'].includes(step.do)) {
     throw new Error(`${what} is disabled`);
   }
@@ -491,7 +517,7 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
       return ok(`hovering ${what}`);
     }
     case 'type': {
-      if (!loc.p.editable && loc.p.tag !== 'select') {
+      if (!loc.p.editable && loc.p.tag !== 'select' && !BY_VALUE.test(loc.p.inputType ?? '')) {
         // Typing into a non-field: click it first (search boxes behind a button), then type where focus lands.
         await clickAt(ctx, loc, {});
         const at = await checkpoint(ctx, { focus: true }, textKinds(step.value));
@@ -532,6 +558,7 @@ export async function runStep(ctx: ActContext, step: Step): Promise<StepResult> 
     }
     case 'check': {
       const want = step.checked ?? true;
+      if (loc.p.editable && !/^(checkbox|radio)$/.test(loc.p.inputType ?? '')) throw new Error(`${what} can't be checked: it's a text field`);
       if (loc.p.checked === want) return ok(`${what} was already ${want ? 'checked' : 'unchecked'}`);
       // This very box, not the next that fits its words: a list may drop a ticked item, and then it did work.
       const now = (watch = false) => content<{ native: boolean; reached: boolean; on: boolean }>(ctx.tabId, loc.frameId, 'checked', { target: { ...loc.target, else: undefined }, watch }).catch(() => null);

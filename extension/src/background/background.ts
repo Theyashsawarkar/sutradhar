@@ -8,7 +8,7 @@ import type { HubRouter } from '../../../packages/daemon/src/hub-router.ts';
 import type { Hello } from '../../../packages/protocol/src/schemas.ts';
 import { browserRouter, group } from './router.ts';
 import { rules } from './netrules.ts';
-import { ext, isGecko, S, SAVED_TABS, lastStep, navs, moves } from './state.ts';
+import { ext, isGecko, S, SAVED_TABS, begun, failures, lastStep, navs, moves } from './state.ts';
 
 const HOST = 'sutradhar';
 let port: any = null;
@@ -168,7 +168,7 @@ ext.webNavigation.onCreatedNavigationTarget?.addListener(async (d: { sourceTabId
 });
 ext.tabs.onRemoved.addListener((tabId: number) => {
   S.agentTabs.delete(tabId); S.lentTabs.delete(tabId); S.overlays.delete(tabId); S.net.delete(tabId); rules.delete(tabId);
-  S.cursors.delete(tabId); S.activity.delete(tabId); lastStep.delete(tabId); freshPopups.delete(tabId); navs.delete(tabId); moves.delete(tabId);
+  S.cursors.delete(tabId); S.activity.delete(tabId); lastStep.delete(tabId); freshPopups.delete(tabId); navs.delete(tabId); moves.delete(tabId); begun.delete(tabId); failures.delete(tabId);
   event('tab-removed', tabId, {});
 });
 ext.downloads?.onChanged?.addListener((d: any) => {
@@ -176,6 +176,12 @@ ext.downloads?.onChanged?.addListener((d: any) => {
 });
 const count = (m: Map<number, number>) => (d: any) => { if (d.frameId === 0) m.set(d.tabId, (m.get(d.tabId) ?? 0) + 1); };
 for (const e of ['onCommitted', 'onErrorOccurred']) for (const m of [navs, moves]) ext.webNavigation[e]?.addListener(count(m));
+ext.webNavigation.onBeforeNavigate.addListener((d: any) => { count(begun)(d); if (d.frameId === 0) failures.delete(d.tabId); });
+// (Aborted ones are downloads, or another address asked for meanwhile. Firefox gives navigations only a number, and none
+// for some, so requests are asked too.)
+const failed = (tabId: number, error: unknown) => { if (!/ABORT|2152398850/i.test(String(error ?? ''))) failures.set(tabId, String(error ?? 'error')); };
+ext.webNavigation.onErrorOccurred.addListener((d: any) => { if (d.frameId === 0 && !failures.has(d.tabId)) failed(d.tabId, d.error); });
+ext.webRequest.onErrorOccurred.addListener((d: any) => failed(d.tabId, d.error), { urls: ['<all_urls>'], types: ['main_frame'] });
 for (const e of ['onHistoryStateUpdated', 'onReferenceFragmentUpdated']) ext.webNavigation[e]?.addListener(count(moves));
 ext.webNavigation.onCommitted.addListener((d: any) => {
   if (d.frameId === 0 && S.agentTabs.has(d.tabId)) event('navigated', d.tabId, { url: d.url });

@@ -228,6 +228,14 @@ export function olderThan(v: string, than: string) {
   return false;
 }
 
+/** "example.com" → https; what a tab can't work with is refused. ("localhost:3000" is a host and a port.) */
+function fullUrl(url?: string) {
+  if (!url) return undefined;
+  if (/^view-source:/i.test(url)) throw fail('BAD_REQUEST', "a view-source: page can't be worked with; open the page itself (eval_js reads its HTML: document.documentElement.outerHTML)");
+  if (/^[a-z][\w+.-]*:(?!\d)/i.test(url)) return url;
+  return (/^(localhost|127\.|\[::1\])/i.test(url) ? 'http://' : 'https://') + url;
+}
+
 /** For a card: all of it when that's readable, and never cut without saying so. */
 const short = (t: string) => (t.length > 4000 ? `${t.slice(0, 4000)}\n… and ${t.length - 4000} more characters, not shown` : t);
 
@@ -276,8 +284,9 @@ export const agentRouter = t.router({
     .input(z.object({ url: z.string().optional(), front: z.boolean().optional().describe('Bring it to the front (only if the user asked to watch)') }))
     .mutation(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const b = await browserFor(s);
-      return call(s, 'tab_open', { url: input.url }, async () => {
-        const info = await b.client.tabs.open.mutate({ url: input.url, session: s.id, group: SUTRA, active: !!input.front });
+      const url = fullUrl(input.url);
+      return call(s, 'tab_open', { url }, async () => {
+        const info = await b.client.tabs.open.mutate({ url, session: s.id, group: SUTRA, active: !!input.front });
         s.tabs.add(info.id); current(s, info.id);
         return tabLine(info, s);
       });
@@ -324,13 +333,13 @@ export const agentRouter = t.router({
     .input(z.object({ ...TabArg, url: z.string().optional(), action: z.enum(['back', 'forward', 'reload']).optional() }))
     .mutation(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
-      let url = input.url;
-      if (url && !/^[a-z][\w+.-]*:/i.test(url)) url = 'https://' + url;
+      const url = fullUrl(input.url);
       return call(s, 'navigate', { tab, url, action: input.action }, async () => {
         await b.client.ui.acting.mutate({ tab, session: s.id, on: true }).catch(() => {});
         try {
           const info = await b.client.tabs.navigate.mutate({ tab, url, action: input.action });
           // What earlier runs learned on this site comes with the page.
+          if (info.failed) return `couldn't load ${url ?? info.url}: ${info.failed}`;
           return `${info.status === 'complete' ? 'loaded' : 'still loading'}: ${info.title} — ${info.url}${formatNotes(info.url)}`;
         } finally { await outside(() => b.client.ui.acting.mutate({ tab, session: s.id, on: false })).catch(() => {}); }
       });
@@ -450,6 +459,7 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
     .query(async ({ ctx, input }) => {
       const s = sessionFor(ctx); const { b, tab } = await tabFor(s, input.tab);
       const timeout = input.timeout ?? 15000;
+      if (!input.text?.trim() && !input.selector && !input.ref && !input.url && !input.networkIdle && !input.download) throw fail('BAD_REQUEST', 'say what to wait for: text, selector, ref, url, networkIdle or download');
       return call(s, 'wait_for', { tab }, async () => {
         if (input.download) { const d = await b.client.downloads.wait.query({ since: Date.now() - 2000, timeout }); return `download ${d.state}: ${d.filename}`; }
         if (input.networkIdle) return (await b.client.page.networkIdle.query({ tab, timeout })) ? 'network is quiet' : 'network still busy';
@@ -502,7 +512,7 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
       const s = sessionFor(ctx); const b = await browserFor(s);
       if (input.action === 'list') return (await b.client.windows.list.query()).map((w: any) => `${w.id}${w.focused ? '*' : ''} ${w.width}x${w.height} ${w.state}${w.incognito ? ' private' : ''}`).join('\n');
       if (input.action === 'create') {
-        const w = await b.client.windows.create.mutate({ url: input.url, incognito: input.incognito, width: input.width, height: input.height });
+        const w = await b.client.windows.create.mutate({ url: fullUrl(input.url), incognito: input.incognito, width: input.width, height: input.height });
         if (w.tab !== undefined) { s.tabs.add(w.tab); current(s, w.tab); await b.client.tabs.claim.mutate({ tab: w.tab, session: s.id }); }
         return `window ${w.id} with tab ${w.tab}`;
       }
@@ -517,7 +527,7 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
     .mutation(async ({ ctx, input }) => {
       const s = sessionFor(ctx);
       if (input.action === 'set') {
-        await new Promise<void>((res, rej) => { const c = spawn('wl-copy', [], { stdio: ['pipe', 'ignore', 'ignore'] }); c.on('error', rej); c.on('close', () => res()); c.stdin.end(input.text ?? ''); });
+        await new Promise<void>((res, rej) => { const c = spawn('wl-copy', [], { stdio: ['pipe', 'ignore', 'ignore'] }); c.on('error', rej); c.stdin.on('error', () => {}); c.on('close', (code) => (code ? rej(new Error(`the clipboard wasn't set (wl-copy ended with ${code}; is there a desktop?)`)) : res())); c.stdin.end(input.text ?? ''); });
         log({ session: s.id, tool: 'clipboard', action: 'set' });
         return 'copied';
       }
@@ -593,7 +603,7 @@ Payments, card/bank details, passwords, OTPs, CAPTCHAs and buy/pay/transfer/dele
       let site = input.site;
       if (!site) { const { b, tab } = await tabFor(s, undefined, false); site = (await b.client.tabs.get.query({ tab })).url; }
       if (input.add) addNote(site, input.add);
-      if (input.remove) { const n = readNotes(site); n.splice(input.remove - 1, 1); writeNotes(site, n); }
+      if (input.remove !== undefined) { const n = readNotes(site); if (!Number.isInteger(input.remove) || input.remove < 1 || input.remove > n.length) throw fail('BAD_REQUEST', `there is no note ${input.remove} (${n.length} here)`); n.splice(input.remove - 1, 1); writeNotes(site, n); }
       return formatNotes(site).trim() || `no notes for ${siteKey(site)} yet`;
     }),
 

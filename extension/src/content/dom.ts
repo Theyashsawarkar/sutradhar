@@ -91,7 +91,14 @@ export function isVisible(el: Element, shown = false): boolean {
   if ((el as HTMLElement).hidden) return false;
   const anyEl = el as any;
   if (anyEl.checkVisibility) {
-    if (!anyEl.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true })) return false;
+    // (What content-visibility: auto hasn't drawn yet is on the page all the same, and drawn when scrolled to.)
+    if (!anyEl.checkVisibility({ visibilityProperty: true })) {
+      // display: contents has no box of its own: what's in it shows, if what it's in does.
+      const cs = getComputedStyle(el);
+      if (cs.display !== 'contents' || cs.visibility === 'hidden') return false;
+      const up = around(el);
+      return !up || isVisible(up, shown);
+    }
   } else {
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden') return false;

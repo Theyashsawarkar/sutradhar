@@ -353,6 +353,36 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     assert.match(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#draft').innerHTML" }), /<b>bold<\/b>/, 'the draft keeps its formatting');
   });
 
+  await only(t, 'a form that is sent: the next step is on the next page, however slow the server', async () => {
+    for (const wait of [0, 40, 150, 700]) for (const how of ['click', 'enter']) {
+      await c.navigate.mutate({ url: `${site.url}/wizard.html?wait=${wait}` });
+      const next = how === 'click' ? { do: 'click', selector: '#next' } : { do: 'press', selector: '#v', keys: 'Enter' };
+      const r = await act([{ do: 'type', selector: '#v', value: 'one' }, next, { do: 'type', selector: '#v', value: 'two' }, next]);
+      assert.match(r, /now: Wizard step 3/, `${how}, ${wait} ms: ${r}`);
+      assert.match(await page(), /got: one\\?\|two/, `${how}, ${wait} ms`);
+    }
+  });
+
+  await only(t, 'dates, colours, sliders; pages laid out the modern way; honest answers', async () => {
+    const at = await c.navigate.mutate({ url: site.url + '/values.html' }); assert.match(at, /^loaded/);
+    const value = (id) => c.eval_js.mutate({ why: 'test', code: `document.querySelector('#${id}').value` });
+    for (const [id, v] of [['date', '2027-01-15'], ['time', '14:30'], ['dt', '2027-01-15T14:30'], ['month', '2027-02'], ['range', '8'], ['color', '#ff8800']]) {
+      assert.doesNotMatch(await act([{ do: 'type', selector: `#${id}`, value: v }]), /FAILED/); assert.equal(await value(id), JSON.stringify(v));
+    }
+    assert.match(await act([{ do: 'type', selector: '#date', value: '15/01/2027' }]), /FAILED.*takes a value like 2027-01-31/); assert.equal(await value('date'), '"2027-01-15"');
+    assert.match(await act([{ do: 'type', selector: '#range', value: '80' }]), /FAILED.*nearest it takes is 10/);
+    assert.match(await act([{ do: 'type', selector: '#ro', value: 'x' }]), /FAILED.*read-only/); assert.equal(await value('ro'), '"fixed"');
+    await act([{ do: 'fill', fields: [{ selector: '#box', value: 'true' }] }]); await act([{ do: 'fill', fields: [{ selector: '#box', value: 'false' }] }]);
+    assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelector('#box').checked" }), 'false');
+    const text = await c.page_text.query({ all: true });
+    for (const words of ['first part', 'last part', 'The menu']) assert.match(text, new RegExp(words));
+    assert.match(await snap(), /Last part/); assert.match(await c.find.query({ query: 'Far away' }), /Far away/);
+    assert.doesNotMatch(await act([{ do: 'click', text: 'Far away' }]), /FAILED/);
+    assert.match(await c.navigate.mutate({ url: 'http://127.0.0.1:39999/' }), /^couldn't load/);
+    await assert.rejects(c.wait_for.query({}), /say what to wait for/);
+    await c.navigate.mutate({ url: site.url + '/' });
+  });
+
   await only(t, 'two steps at once in one tab take turns', async () => {
     await c.navigate.mutate({ url: site.url + '/pay.html' });
     const long = 'a coupon of many words '.repeat(12);

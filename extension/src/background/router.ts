@@ -7,7 +7,8 @@ import { Step } from '../../../packages/protocol/src/schemas.ts';
 import { act, showActing, clearInput } from './act.ts';
 import { rules, setRules } from './netrules.ts';
 import * as cdp from './cdp.ts';
-import { content, ext, frames, isGecko, moves, navs, S, sleep, splitRef, waitLoad, type NetEntry } from './state.ts';
+import { quick } from './act.ts';
+import { content, ext, failures, frames, isGecko, moves, navs, S, sleep, splitRef, waitLoad, type NetEntry } from './state.ts';
 
 const t = initTRPC.create({ isServer: true, allowOutsideOfServer: true });
 const p = t.procedure;
@@ -136,7 +137,13 @@ export const browserRouter = t.router({
         if (input.zoom) await ext.tabs.setZoom(input.tab, input.zoom);
         return tabInfo(await ext.tabs.get(input.tab));
       }),
-    duplicate: p.input(Tab).mutation(async ({ input }) => tabInfo(await ext.tabs.duplicate(input.tab))),
+    duplicate: p.input(Tab).mutation(async ({ input }) => {
+      // The browser brings the copy to the front; the user's tab goes back there.
+      const { windowId } = await ext.tabs.get(input.tab), [front] = await ext.tabs.query({ active: true, windowId });
+      const copy = await ext.tabs.duplicate(input.tab);
+      if (front) await ext.tabs.update(front.id, { active: true }).catch(() => {});
+      return tabInfo(await ext.tabs.get(copy.id));
+    }),
     group: p.input(z.object({ tabs: z.array(z.number()), title: z.string(), color: z.string().optional() }))
       .mutation(async ({ input }) => group(input.tabs, input.title, input.color)),
     claim: p.input(z.object({ tab: z.number(), session: z.string(), lent: z.boolean().optional() })).mutation(({ input }) => {
@@ -147,6 +154,7 @@ export const browserRouter = t.router({
     navigate: p.input(z.object({ tab: z.number(), url: z.string().optional(), action: z.enum(['back', 'forward', 'reload']).optional(), timeout: z.number().optional() }))
       .mutation(async ({ input }) => {
         const steps = input.action === 'back' || input.action === 'forward' ? moves : navs, since = steps.get(input.tab) ?? 0;
+        failures.delete(input.tab);
         const bare = (u?: string) => (u ?? '').split('#')[0];
         // Only the part after # differs: the page stays, nothing loads.
         const inPage = !!input.url?.includes('#') && bare(input.url) === bare((await ext.tabs.get(input.tab)).url);
@@ -154,10 +162,11 @@ export const browserRouter = t.router({
         else if (input.action === 'forward') await ext.tabs.goForward(input.tab);
         else if (input.action === 'reload') await ext.tabs.reload(input.tab);
         else if (input.url) {
-          try { await content(input.tab, 0, 'caption', { text: `Opening ${new URL(input.url).hostname}`, ms: 3000 }); } catch { /* blank or browser page */ }
+          try { await quick(input.tab, 0, 'caption', { text: `Opening ${new URL(input.url).hostname}`, ms: 3000 }); } catch { /* blank or browser page */ }
           await ext.tabs.update(input.tab, { url: input.url });
         }
-        return tabInfo(await waitLoad(input.tab, input.timeout ?? 20000, inPage ? undefined : since, steps));
+        const tab = await waitLoad(input.tab, input.timeout ?? 20000, inPage ? undefined : since, steps);
+        return { ...(await tabInfo(tab)), failed: failures.get(input.tab) };
       }),
   }),
 

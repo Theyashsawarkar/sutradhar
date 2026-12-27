@@ -14,7 +14,7 @@ const pageObj = (o: object) => (W === window ? o : cloneInto(o, W, { wrapReflect
 
 export interface Prepared {
   ref: string; x: number; y: number; what: string; risk: Risk;
-  editable: boolean; secret: boolean; tag: string; inputType?: string;
+  editable: boolean; readonly: boolean; secret: boolean; tag: string; inputType?: string;
   checked?: boolean; draggable: boolean; disabled: boolean; covered?: string;
   rect: { x: number; y: number; width: number; height: number };
   /** For links: where they go and whether they open a new tab. */
@@ -104,7 +104,7 @@ export async function prepare(t: any, kind: string, cfg: RiskConfig, force = fal
   const input = el as HTMLInputElement;
   return {
     ref: refFor(el), x, y, what: describe(el), risk: stepRisk(kind, el, cfg),
-    editable: isEditable(el), secret: isSecretField(el), tag: el.localName,
+    editable: isEditable(el), readonly: !!(el as HTMLInputElement).readOnly, secret: isSecretField(el), tag: el.localName,
     inputType: el.localName === 'input' ? input.type : undefined,
     checked: el.localName === 'input' && (input.type === 'checkbox' || input.type === 'radio') ? input.checked
       : el.getAttribute('aria-checked') ? el.getAttribute('aria-checked') === 'true' : undefined,
@@ -254,6 +254,23 @@ const nativeSetter = (el: Element) => {
   const proto = el.localName === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   return Object.getOwnPropertyDescriptor(proto, 'value')?.set;
 };
+
+/** Date, time, range and colour fields: set by value, and read back. They take a value of their own form only. */
+export function setValue(el: Element, value: string) {
+  const i = el as HTMLInputElement, form: Record<string, string> = { date: '2027-01-31', time: '14:30', 'datetime-local': '2027-01-31T14:30', month: '2027-01', week: '2027-W05', color: '#1a2b3c', range: 'a number' };
+  if (i.disabled) throw new Error(`${describe(el)} is disabled`);
+  const was = i.value;
+  i.focus({ preventScroll: true });
+  nativeSetter(el)?.call(el, value.trim());
+  const same = i.type === 'range' ? Number(i.value) === Number(value) : i.type === 'color' ? i.value.toLowerCase() === value.trim().toLowerCase() : value.trim() ? i.value.startsWith(value.trim()) || value.trim().startsWith(i.value) && !!i.value : !i.value;
+  if (!same) {
+    const now = i.value;
+    nativeSetter(el)?.call(el, was);
+    throw new Error(i.type === 'range' && value.trim() && Number.isFinite(Number(value)) ? `${describe(el)} can't be ${value}: the nearest it takes is ${now}` : `${describe(el)} takes a value like ${form[i.type]}, not "${value}"`);
+  }
+  for (const type of ['input', 'change']) el.dispatchEvent(new W.Event(type, pageObj({ bubbles: true })));
+  return i.value;
+}
 
 export function synthClear(el: Element) {
   selectAllIn(el);

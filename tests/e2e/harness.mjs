@@ -23,6 +23,8 @@ export async function fixtures() {
           const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
           const file = join(FIX, path === '/' ? 'index.html' : path.slice(1));
           if (!file.startsWith(FIX) || !existsSync(file)) { res.writeHead(404); res.end('not found'); return; }
+          const wait = +(new URL(req.url, 'http://x').searchParams.get('wait') ?? 0);   // a slow server
+          if (wait) { setTimeout(() => { res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }); res.end(readFileSync(file)); }, wait); return; }
           res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
           res.end(readFileSync(file));
         });

@@ -375,3 +375,10 @@ test('a call its agent takes back (Esc) ends, and its card with it', async (t) =
   await until(() => bar(sb) !== 'waiting', 2000, 'the card to go');
   await a.click(tab);   // the session goes on
 });
+
+test('a clipboard that cannot be set says so, and takes nobody down', async (t) => {
+  const { sb } = await setup(t, {}, (x) => { const bin = `${x.dir}/bin`; mkdirSync(bin, { recursive: true }); writeFileSync(`${bin}/wl-copy`, '#!/bin/sh\nexit 1\n', { mode: 0o755 }); x.env.PATH = `${bin}:${x.env.PATH}`; });
+  await browser(sb); const a = await agent(sb);
+  await assert.rejects(a.c.clipboard.mutate({ action: 'set', text: 'x'.repeat(1_000_000) }), /wasn't set/);
+  await a.c.tabs.query({});   // the daemon is still there
+});

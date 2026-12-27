@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Wizard</title></head><body>
+<form id="f" method="get"><h1 id="h"></h1><input id="v" name="v"><input type="hidden" name="step" id="step"><input type="hidden" name="wait" id="wait"><input type="hidden" name="got" id="got"><button id="next">Continue</button></form><p id="all"></p>
+<script>
+const q = new URLSearchParams(location.search), step = +(q.get('step') ?? 1), got = [q.get('got'), q.get('v')].filter(Boolean).join('|');
+document.getElementById('h').textContent = 'Step ' + step; document.title = 'Wizard step ' + step;
+document.getElementById('step').value = step + 1; document.getElementById('wait').value = q.get('wait') ?? 0; document.getElementById('got').value = got;
+document.getElementById('all').textContent = 'got: ' + got;
+</script></body></html>

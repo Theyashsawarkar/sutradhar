@@ -4,7 +4,7 @@
 import { find, locate, snapshot } from './snapshot.ts';
 import { pageMarkdown } from './markdown.ts';
 import {
-  armFiles, scrollPoint, fileInputFor, filesTaken, focusEnd, focusStart, prepare, pressedBy, scroll, selectAllIn, selectOption, synthClear, synthClick, synthDrag, synthHover, synthKey,
+  armFiles, scrollPoint, fileInputFor, filesTaken, focusEnd, focusStart, prepare, pressedBy, scroll, selectAllIn, selectOption, setValue, synthClear, synthClick, synthDrag, synthHover, synthKey,
   synthType, target, upload, waitFor,
 } from './actions.ts';
 import { DEFAULT_RISK, keyRisk, stepRisk, type KeyKind, type Risk, type RiskConfig } from './risk.ts';
@@ -33,13 +33,13 @@ function start() {
   listen();
   let risk: RiskConfig = DEFAULT_RISK;
   let stopFlag = 0;
-  let mutations = 0;
+  let mutations = 0, changedAt = -Infinity;
   if (!hookFirefoxPage()) listenToMainWorld();
   listenForErrors();
   state.onDialog = (d) => { try { ext.runtime.sendMessage({ type: 'event', kind: 'dialog', data: d }); } catch { /* */ } };
 
   const watch = () => {
-    new MutationObserver((list) => { mutations += list.length; }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    new MutationObserver((list) => { mutations += list.length; changedAt = performance.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   };
   if (document.documentElement) watch(); else document.addEventListener('DOMContentLoaded', watch, { once: true });
 
@@ -131,6 +131,10 @@ function start() {
     wait: async (a) => { const mine = stopFlag; return waitFor(a, () => stopFlag !== mine); },
     stop: () => { stopFlag++; return true; },
     changes: () => mutations,
+    /** Within the last `ms`: is this page on its way out, and did it change? */
+    since: (a) => ({ leaving: performance.now() - state.leftAt < a.ms, changed: performance.now() - changedAt < a.ms }),
+    /** Fields the browser fills by value, not by keys. null: not one of them. */
+    setValue: (a) => setValue(target(a.target), a.value),
     hosts: () => hosts(),
     token: () => { listen(); return tokens; },
     handAgain: (a) => { for (const t of a.tokens) hand(t); return true; },
