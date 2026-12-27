@@ -11,6 +11,8 @@ const attached = new Map<number, ReturnType<typeof setTimeout> | null>();
 const kept = new Set<number>();
 export function keep(tabId: number, on: boolean) { if (on) kept.add(tabId); else kept.delete(tabId); }
 const IDLE_MS = 20000;
+/** Commands under way per tab. */
+const running = new Map<number, number>();
 
 export const hasCdp = () => typeof chrome !== 'undefined' && !!chrome.debugger && !(globalThis as any).browser?.runtime?.getBrowserInfo;
 
@@ -27,9 +29,13 @@ async function attach(tabId: number) {
     // sutradhar works in background tabs: have Chrome render and treat this one as focused anyway.
     await chrome.debugger.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
   }
+}
+
+/** Detaches after a quiet spell: never under a command that still runs (it would fail with "Detached"). */
+function idleLater(tabId: number) {
   const t = attached.get(tabId);
   if (t) clearTimeout(t);
-  attached.set(tabId, setTimeout(() => { if (!kept.has(tabId)) void detach(tabId); }, IDLE_MS));
+  attached.set(tabId, setTimeout(() => { if (!kept.has(tabId) && !running.has(tabId)) void detach(tabId); }, IDLE_MS));
 }
 
 export async function detach(tabId: number) {
@@ -58,8 +64,15 @@ if (hasCdp()) {
 }
 
 export async function send<T = any>(tabId: number, method: string, params: object = {}): Promise<T> {
-  await attach(tabId);
-  return chrome.debugger.sendCommand({ tabId }, method, params);
+  running.set(tabId, (running.get(tabId) ?? 0) + 1);
+  try {
+    await attach(tabId);
+    return await chrome.debugger.sendCommand({ tabId }, method, params);
+  } finally {
+    const n = running.get(tabId)! - 1;
+    if (n) running.set(tabId, n); else running.delete(tabId);
+    if (attached.has(tabId)) idleLater(tabId);
+  }
 }
 
 const BUTTON = { left: 'left', right: 'right', middle: 'middle' } as const;
@@ -72,7 +85,12 @@ export async function mouseMove(tabId: number, x: number, y: number, mods: strin
 
 export async function click(tabId: number, x: number, y: number, button: 'left' | 'right' | 'middle' = 'left', count = 1, mods: string[] = []) {
   const modifiers = modBits(mods);
-  await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
+  // Chrome answers a move at the next frame, and a background tab draws one a second. Not waited for: it
+  // still arrives before the press, which goes out at once and takes it along. Attached first, so the two
+  // can't race for that.
+  await attach(tabId);
+  const moved = send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
+  moved.catch(() => {});
   for (let i = 1; i <= count; i++) {
     await send(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: BUTTON[button], clickCount: i, modifiers, buttons: 1 });
     await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: BUTTON[button], clickCount: i, modifiers });
@@ -127,11 +145,18 @@ export async function screenshot(tabId: number, opts: { full?: boolean; clip?: {
     clip = { x: 0, y: 0, width: Math.min(cs.width, 4000), height: Math.min(cs.height, 16000), scale: 1 };
   }
   if (clip && opts.maxWidth && clip.width > opts.maxWidth) clip.scale = opts.maxWidth / clip.width;
-  const r = await send(tabId, 'Page.captureScreenshot', {
-    format: opts.format, quality: opts.format === 'jpeg' ? opts.quality ?? 80 : undefined,
-    clip, captureBeyondViewport: !!opts.full,
-  });
-  return r.data as string;
+  // Chrome draws no new frame for a background tab, and a capture waits for one: it hung until something
+  // else moved the page. A screencast (tiny, thrown away) keeps the tab drawing while it runs.
+  await send(tabId, 'Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16 }).catch(() => {});
+  try {
+    const r = await send(tabId, 'Page.captureScreenshot', {
+      format: opts.format, quality: opts.format === 'jpeg' ? opts.quality ?? 80 : undefined,
+      clip, captureBeyondViewport: !!opts.full,
+    });
+    return r.data as string;
+  } finally {
+    await send(tabId, 'Page.stopScreencast').catch(() => {});
+  }
 }
 
 export async function printPdf(tabId: number) {

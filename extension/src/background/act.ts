@@ -94,7 +94,8 @@ async function point(ctx: ActContext, loc: Located, click: boolean, label?: stri
 /** Moves the visible pointer; remembers where it is so the next page starts it there. */
 export async function cursorTo(ctx: ActContext, x: number, y: number, opts: { click?: boolean; label?: string; rect?: object } = {}) {
   if (opts.label) S.activity.set(ctx.tabId, { label: opts.label, time: Date.now() });
-  const at = await content<{ x: number; y: number } | null>(ctx.tabId, 0, 'cursor', { x, y, ...opts, from: S.cursors.get(ctx.tabId) }).catch(() => null);
+  const away = !(await ext.tabs.get(ctx.tabId).catch(() => null))?.active;
+  const at = await content<{ x: number; y: number } | null>(ctx.tabId, 0, 'cursor', { x, y, ...opts, away, from: S.cursors.get(ctx.tabId) }).catch(() => null);
   if (at) S.cursors.set(ctx.tabId, at);
 }
 

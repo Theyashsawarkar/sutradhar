@@ -458,9 +458,11 @@ export function keyChip(keys: string) {
 /**
  * Glides the pointer to (x, y) in viewport pixels and resolves when it is
  * there. `from` is where it was on the previous page (after a navigation),
- * so it never pops up out of nowhere.
+ * so it never pops up out of nowhere. `away`: this tab isn't in front, so
+ * nobody watches: it jumps there, with no waiting (timers fire once a second
+ * in such a tab, and Chrome's focus emulation makes `document.hidden` false).
  */
-export async function moveCursor(x: number, y: number, opts: { click?: boolean; label?: string; from?: { x: number; y: number }; rect?: { x: number; y: number; width: number; height: number } } = {}) {
+export async function moveCursor(x: number, y: number, opts: { click?: boolean; away?: boolean; label?: string; from?: { x: number; y: number }; rect?: { x: number; y: number; width: number; height: number } } = {}) {
   if (window.top !== window || document.hidden) return;
   ensureCursor();
   raise(host); raise(cursorHost);
@@ -476,13 +478,14 @@ export async function moveCursor(x: number, y: number, opts: { click?: boolean; 
   cursorEl!.style.opacity = '1';
   if (opts.label) caption(opts.label);
   const far = Math.hypot(x - pos.x, y - pos.y);
-  const ms = far < 2 ? 0 : Math.min(620, 220 + far * 0.42);
+  const ms = opts.away || far < 2 ? 0 : Math.min(620, 220 + far * 0.42);
   cursorEl!.style.transition = `transform ${ms}ms cubic-bezier(.3,.7,.2,1), opacity .35s`;
   place(x, y);
   pos = { x, y };
   if (opts.rect) {
     Object.assign(ringEl!.style, { left: `${opts.rect.x - 3}px`, top: `${opts.rect.y - 3}px`, width: `${opts.rect.width + 6}px`, height: `${opts.rect.height + 6}px`, opacity: '1' });
   } else ringEl!.style.opacity = '0';
+  if (opts.away) { setShape(shapeAt(x, y)); return; }
   // The shape changes as it arrives, like a real pointer crossing onto a link.
   setTimeout(() => setShape(shapeAt(x, y)), Math.max(0, ms - 90));
   await new Promise((r) => setTimeout(r, ms + 50));

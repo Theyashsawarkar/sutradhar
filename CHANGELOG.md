@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.15 (2026-12-27)
 
+- **Clicks in background tabs take 0.18 s, not a second** (Chromium, measured on the same machine: a click and a read, 1,017 → 180 ms). A browser fires the timers of a tab that isn't in front once a second, and agents nearly always work in one. The pointer's glide, the wait for a page to settle and Chrome's mouse move all waited on such a timer; in a tab nobody sees, the pointer now jumps.
+- **Screenshots of a background tab no longer hang** in Chrome (they waited for a frame it never drew, for 20 s or more, then failed with "Detached"): 0.1 s, the slowest of 30 0.44 s.
+- The debugger is never detached under a command that is still running.
+- **A release gate**: `nikasha.toml` lists what a release must pass, with benchmarks (`tests/bench`) for start, stop, a click, screenshots, memory over 5,000 calls and an idle minute.
 - **A clearer "Your turn" card.** It now lists the steps, numbered, each with a small picture (press, type, log in, pay, CAPTCHA, done), with the one to do now in near-white and the rest dimmed; the button or field to use gets a peach ring and a "Press this" tag on the page, with an arrow from the card, redrawn on scroll, resize and drag (never on a timer). If the card would cover that element, it moves to a free corner first. The card wears Vayu's Spatial look (graphite; yellow waits, peach says look here, green is done). Gated clicks get their steps from the daemon ("Press “Buy Now”", then Done); agents can pass `steps` and a `ref` to ring with the `handoff` tool. Only an element in the top frame is ringed.
 - **Drag the pill and the card out of the way.** The "sutradhar is working here" pill and the "Your turn" card sat fixed at the bottom right, right over the buttons many shops put there (a cart's Buy Now), so the user couldn't press the very button a handoff asked for. Both now move with a real mouse or touch drag (their buttons still click), stay inside the window, and keep the spot the user chose on every tab and page, saved in the extension's storage. No new permission.
 - **Several browsers, never mixed up.** Tab ids are sutradhar's own now, unique over every browser and every restart; each step goes to the browser its tab is in. Before, a browser's own number could come to mean the user's tab in another browser, or in the same one after it restarted. Session names are never used twice either. After a daemon restart an agent's tabs are closed and it opens new ones.

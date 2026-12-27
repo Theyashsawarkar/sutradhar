@@ -21,8 +21,6 @@ export interface Prepared {
   href?: string; newTab?: boolean;
 }
 
-// Background tabs throttle animation frames (to once a minute or less): never wait on one alone.
-const raf = () => new Promise<void>((r) => { const t = setTimeout(r, 34); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -32,6 +30,12 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * the text. Timers are throttled in background tabs, message events are not.
  */
 const yieldTask = () => new Promise<void>((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => r(); ch.port2.postMessage(0); });
+// A frame, so layout and animations move on. A background tab (where agents work) draws none and its
+// timers fire once a second: every click there took a second. Let its queued work run instead.
+const raf = async () => {
+  if (document.hidden) { for (let i = 0; i < 3; i++) await yieldTask(); return; }
+  await new Promise<void>((r) => { const t = setTimeout(r, 34); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
+};
 const catchUp = async () => { for (let i = 0; i < 6; i++) await yieldTask(); if (!document.hidden) await sleep(30); };
 
 export function target(t: any): Element {
@@ -404,7 +408,7 @@ export async function synthDrag(from: Element, to: Element, fx: number, fy: numb
     const x = fx + ((tx - fx) * i) / 8, y = fy + ((ty - fy) * i) / 8;
     const over = document.elementFromPoint(x, y) ?? to;
     mouse(over, 'pointermove', x, y); mouse(over, 'mousemove', x, y);
-    await sleep(16);
+    await raf();
   }
   mouse(to, 'pointerup', tx, ty); mouse(to, 'mouseup', tx, ty);
   return 'dragged (mouse)';

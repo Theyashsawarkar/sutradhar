@@ -1,0 +1,73 @@
+# What a release of sutradhar must pass (the nikasha skill). Everything runs
+# in throwaway homes with headless browsers, never the user's.
+
+[[check]]
+name = "types, units, build"
+run = "pnpm check"
+quick = true
+timeout = 300
+
+[[check]]
+name = "end to end: host, sessions, browsers"
+run = "node --test tests/e2e/host.test.mjs tests/e2e/mcp.test.mjs tests/e2e/mcp-pipe.test.mjs tests/e2e/browsers.test.mjs"
+quick = true
+timeout = 300
+
+[[check]]
+name = "end to end: Chromium"
+run = "node --test tests/e2e/chromium.test.mjs"
+
+[[check]]
+name = "end to end: Zen"
+run = "node --test tests/e2e/zen.test.mjs"
+
+[[check]]
+name = "end to end: Firefox"
+run = "node --test tests/e2e/firefox.test.mjs"
+
+[[measure]]
+name = "daemon start"
+run = "node --no-warnings tests/bench/bench.mjs start"
+unit = "ms"
+runs = 5
+max = 800
+worse = 25
+noise = 60
+
+[[measure]]
+name = "daemon stop, with an agent connected"
+run = "node --no-warnings tests/bench/bench.mjs stop"
+unit = "ms"
+max = 500
+worse = 50
+noise = 60
+
+[[measure]]
+name = "click and read the page, in a background tab"
+run = "node --no-warnings tests/bench/bench.mjs act"
+unit = "ms"
+runs = 1        # the median of 50
+max = 400
+worse = 25
+noise = 40
+
+[[measure]]
+name = "slowest of 30 screenshots, in a background tab"
+run = "node --no-warnings tests/bench/bench.mjs screenshot"
+unit = "ms"
+runs = 1
+max = 2000
+
+[[measure]]
+name = "memory gained over 4,000 calls and 200 agents"
+run = "node --no-warnings tests/bench/bench.mjs soak"
+unit = "MB"
+runs = 1
+max = 40
+
+[[measure]]
+name = "CPU in an idle minute"
+run = "node --no-warnings tests/bench/bench.mjs idle"
+unit = "ms"
+runs = 1
+max = 100
