@@ -17,6 +17,10 @@ describe('stepIcon', () => {
 });
 
 describe('handoffSteps', () => {
+  it('asks for the click itself on a payment site, not for a CAPTCHA that is not there', () => {
+    expect(handoffSteps('dashboard.example.com is a payment, bank or CAPTCHA page', 'click', 'button "Contact support"')[0]).toBe('Press “Contact support”');
+    expect(handoffSteps('hcaptcha.example.com is a payment, bank or CAPTCHA page', 'click')[0]).toBe('Solve the CAPTCHA on the page');
+  });
   it('falls back to the first part of what the page called it', () =>
     expect(handoffSteps('pays', 'click', 'Pay ₹1,447 | UPI')[0]).toBe('Press “Pay ₹1,447”'));
   it('sends secret fields to the user to type', () =>
