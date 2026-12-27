@@ -311,9 +311,10 @@ export async function scenario(t, { launch, engine, home = 'chromium' }) {
     await act([{ do: 'click', selector: '#srct' }]); assert.match(await said(), /folder/, 'a folder is not what is in it');
     const next = /^(\S+)/.exec(await c.find.query({ query: 'Next picture' }))[1];
     await act([{ do: 'click', ref: next }]); assert.match(await said(), /next/, "a component's label isn't each of its buttons'");
-    for (const [id, name] of [['shoes', 'a product card with a Buy button on it'], ['news', "a news link whose teaser says pay"], ['slip', 'a mail about a pay slip'], ['wire', 'a link whose title mentions a transfer'], ['back', 'a button in a component called Checkout']]) {
+    for (const [id, name] of [['shoes', 'a product card with a Buy button on it'], ['news', "a news link whose teaser says pay"], ['slip', 'a mail about a pay slip'], ['wire', 'a link whose title mentions a transfer'], ['row1', 'a row of a statement'], ['row2', 'another'], ['back', 'a button in a component called Checkout']]) {
       await act([{ do: 'click', selector: `#${id}` }]); assert.match(await said(), new RegExp(id), name);
     }
+    await act([{ do: 'click', selector: '#row2c' }]); assert.match(await said(), /row2/, 'the very cell that says Transfer');
     assert.match(await act([{ do: 'click', selector: '#shoesbuy' }]), /handoff-declined/, 'but the button on the card');
     assert.doesNotMatch(await act([{ do: 'check', selector: '.todo' }]), /FAILED/, 'an item that goes away when ticked');
     assert.equal(await c.eval_js.mutate({ why: 'test', code: "document.querySelectorAll('.todo').length + ',' + document.querySelectorAll('.todo:checked').length" }), '"1,0"');

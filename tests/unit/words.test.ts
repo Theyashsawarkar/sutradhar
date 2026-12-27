@@ -21,6 +21,11 @@ describe('when a name says "pay"', () => {
     ['Blue shoes in all sizes, buy now and pay later, free returns for thirty days', true, false, false],
     ['Payment methods we accept', false, false, false],
     ['Continue', false, false, false],
+    ['12 December 2026 Acme Stores, Main Road Purchase ₹499.00 Balance after this ₹12,340.00', true, false, false],
+    ['10 December 2026 Asha Rao, savings account Transfer ₹2,000.00', true, false, false],
+    ['Transfer', true, true, false],
+    ['Transfer money', true, true, true],
+    ['Blue running shoes for men, size 9, in stock – Buy now', true, true, false],
     ['', false, false, false],
   ];
   it('takes a short link at its word, and a news teaser not', () => {

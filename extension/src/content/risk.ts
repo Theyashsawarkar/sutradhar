@@ -133,11 +133,16 @@ function pressedThings(el: Element): { target: Element; how: How }[] {
  * card of text: only when it's short, or begins or ends so ("Pay ₹1,447 with UPI, card or net banking"). Mere text: only when it
  * says nothing else ("Pay now", "Pay ₹1,447"), for "Buy milk" is a thing on a list.
  */
+const ENTRY = 'purchase|transfer|withdraw|checkout|upgrade|donate|subscribe|buy';
+
 export function saysSo(name: string, how: How, words: string): boolean {
   const n = name.replace(/\s+/g, ' ').trim().toLowerCase(), first = "^[^\\p{L}]*";
   if (how === 'control') return new RegExp(words, 'iu').test(n.slice(0, 120));
-  if (how !== 'text') return new RegExp(n.length <= (how === 'link' ? 60 : 40) ? words : `${first}(?:${words})|(?:${words})[^\\p{L}]*$`, 'iu').test(n);
-  return new RegExp(`${first}(?:${words})[^\\p{L}]*$`, 'iu').test(n);
+  if (how !== 'text' && n.length <= (how === 'link' ? 60 : 40)) return new RegExp(words, 'iu').test(n);
+  // From here on a word that names an entry as often as a deed doesn't count by itself (a row that says "Transfer").
+  const act = `(?!(?:${ENTRY})[^\\p{L}]*$)(?:${words})`;
+  if (how === 'text') return new RegExp(`${first}${act}[^\\p{L}]*$`, 'iu').test(n);
+  return new RegExp(`${first}(?:${words})`, 'iu').test(n) && !new RegExp(`${first}(?:${ENTRY})(?![\\p{L}])(?! *(now|money|funds))`, 'iu').test(n) || new RegExp(`${act}[^\\p{L}]*$`, 'iu').test(n);
 }
 
 function isSubmit(el: Element) {

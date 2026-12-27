@@ -37,8 +37,16 @@ export async function fixtures() {
   throw new Error('no free ports');
 }
 
+// Whatever ends a test run, its browsers, daemons and folders go with it. (They once filled /tmp, 4 GB of them.)
+const children = new Set(), folders = new Set();
+const start = (...args) => { const p = spawn(...args); children.add(p); p.once('exit', () => children.delete(p)); return p; };
+const sweep = () => { for (const p of children) try { p.kill('SIGKILL'); } catch { /* gone */ } for (const d of folders) try { rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* still written to */ } };
+process.on('exit', sweep);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(1));
+
 export function sandbox() {
   const dir = mkdtempSync(join(tmpdir(), 'sutradhar-e2e-'));
+  folders.add(dir);
   const home = join(dir, 'home');
   mkdirSync(home, { recursive: true });
   const notifyLog = join(dir, 'notify.log');
@@ -62,7 +70,7 @@ export function sandbox() {
 }
 
 export function startDaemon(sb) {
-  const p = spawn(process.execPath, [join(ROOT, 'dist', 'sutradhar.mjs'), 'daemon'], { env: sb.env, stdio: ['ignore', 'ignore', 'pipe'] });
+  const p = start(process.execPath, [join(ROOT, 'dist', 'sutradhar.mjs'), 'daemon'], { env: sb.env, stdio: ['ignore', 'ignore', 'pipe'] });
   let err = '';
   p.stderr.on('data', (d) => { err += d; });
   return { proc: p, stderr: () => err, kill: () => p.kill() };
@@ -90,7 +98,7 @@ export function launchChromium(sb, startUrl = 'about:blank') {
   hostManifests(sb, 'chromium');
   const ext = join(ROOT, 'dist', 'chrome');
   const profile = join(sb.home, 'chrome-profile');
-  const p = spawn('chromium', [
+  const p = start('chromium', [
     '--headless=new', `--user-data-dir=${profile}`, `--load-extension=${ext}`, `--disable-extensions-except=${ext}`,
     '--disable-features=DisableLoadExtensionCommandLineSwitch', '--no-first-run', '--no-default-browser-check',
     '--window-size=1280,900', '--disable-gpu', startUrl,
@@ -120,7 +128,7 @@ export function launchGecko(sb, binary, startUrl = 'about:blank', headless = tru
   ].join('\n'));
   const args = [...(headless ? ['--headless'] : []), '--no-remote', '--profile', profile, '--window-size', '1280,900', startUrl];
   const env = headless ? { ...sb.env, MOZ_HEADLESS: '1' } : { ...sb.env, MOZ_ENABLE_WAYLAND: '1' };
-  const p = spawn(binary, args, { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  const p = start(binary, args, { env, stdio: ['ignore', 'ignore', 'pipe'] });
   let err = '';
   p.stderr.on('data', (d) => { err += d; });
   return { proc: p, stderr: () => err, kill: () => p.kill('SIGKILL') };
@@ -138,7 +146,7 @@ export function launchFirefox(sb, binary = 'firefox') {
     'user_pref("extensions.webextensions.restrictedDomains", "");',
   ].join('\n'));
   const port = 30000 + Math.floor(Math.random() * 10000);
-  const p = spawn(binary, ['--headless', '--no-remote', '--profile', profile, `--remote-debugging-port=${port}`, 'about:blank'], { env: { ...sb.env, MOZ_HEADLESS: '1' }, stdio: ['ignore', 'ignore', 'pipe'] });
+  const p = start(binary, ['--headless', '--no-remote', '--profile', profile, `--remote-debugging-port=${port}`, 'about:blank'], { env: { ...sb.env, MOZ_HEADLESS: '1' }, stdio: ['ignore', 'ignore', 'pipe'] });
   let err = '';
   p.stderr.on('data', (d) => { err += d; });
   const installed = (async () => {
